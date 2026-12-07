@@ -91,6 +91,30 @@ VS 2026 的 `Application Type\Android\3.0` 属性仍按 **NDK r21 时代的目�
 
 ## 4. 日常开发流程
 
+### 方式 C：GitHub Actions（不依赖本机 VS，出 APK 最快）
+
+仓库：`https://github.com/kongxia114/CPU-stress-test`（private，`main` 分支）
+工作流：`.github/workflows/android.yml`
+
+每次 push 到 `main`（或在 Actions 页面手动 `Run workflow`）会自动：
+
+1. Temurin JDK 21
+2. 用 runner 自带的 Android SDK，`sdkmanager` 装 `platforms;android-36`、`build-tools;37.0.0`、`ndk;27.2.12479018`
+3. **用 NDK 的 clang++ 编 `native/src/*.cpp`**，生成 `jniLibs/arm64-v8a`、`jniLibs/x86_64` 的 `libcpustress.so`
+4. `./gradlew :app:assembleDebug` + `assembleRelease`
+5. 把两个 APK 作为 artifact `cpustress-apk` 上传
+
+下载：仓库 → Actions → 对应 run → 页面底部 **Artifacts → cpustress-apk**。
+
+为了让同一份代码在本机（VS/Windows）和 CI（Linux）都能编，做了两处可移植处理：
+
+- `gradle.properties` **不再写死** `org.gradle.java.home`（本机由 `build.ps1` / VS 提供 JDK 21）
+- `app/build.gradle` 的 `ndkPath` 只在 `C:/Program Files (x86)/Android/AndroidNDK/android-ndk-r27c`
+  存在时才设置；CI 上交给 AGP 用 `ndkVersion` 自己找
+
+> 本机 `git push` 需要走代理（这台机器 `github.com:443` 直连不通，`api.github.com` 通）：
+> `git -c http.proxy=http://127.0.0.1:7890 -c https.proxy=http://127.0.0.1:7890 push`
+
 ### 方式 A：在 Visual Studio 里
 
 1. 打开 `CpuStressTest.sln`。
