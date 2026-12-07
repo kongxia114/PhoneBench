@@ -4,7 +4,7 @@
 //   * 无异常、无动态分配（工作线程启动后），方便在 -fno-exceptions 下编译
 //   * 每个线程独立计数，取快照不加全局锁竞争（只锁结构体拷贝）
 //   * 计数单位统一为 "op"：整数=一次 64 位运算；浮点=一次 FMA（记 2 FLOP）；
-//     内存=处理一个 8 字节字（用来估算带宽）
+//     内存=处理一个 8 字节字；国际象棋=N 皇后求解的一个搜索节点
 #pragma once
 
 #include <atomic>
@@ -22,11 +22,12 @@ enum StressMode : int {
   kModeInteger = 0,  // 整数吞吐
   kModeFloat = 1,    // 浮点 (FMA) 吞吐
   kModeMemory = 2,   // 内存读写带宽
-  kModeCount = 3
+  kModeChess = 3,    // 国际象棋：N 皇后搜索（重负载、可出日志）
+  kModeCount = 4
 };
 
-const char* ModeKey(StressMode mode);   // "integer" / "float" / "memory"
-const char* ModeLabel(StressMode mode); // 中文标签
+const char* ModeKey(StressMode mode);    // "integer" / "float" / "memory" / "chess"
+const char* ModeLabel(StressMode mode);  // 中文标签
 
 struct Snapshot {
   bool running = false;
@@ -39,6 +40,7 @@ struct Snapshot {
   double minThreadOpsPerSec = 0.0;
   double maxThreadOpsPerSec = 0.0;
   long long totalOps = 0;
+  long long solutions = 0;  // 国际象棋模式下：已找到的 N 皇后解数
   std::vector<double> perThreadOpsPerSec;
 };
 
@@ -61,6 +63,7 @@ class StressEngine {
   StressEngine& operator=(const StressEngine&) = delete;
 
   void WorkerMain(int index, int mode, long long iterationsPerChunk);
+  void ChessWorker(int index, int threads);
 
   mutable std::mutex mutex_;  // 保护线程表与启动/停止
   std::vector<std::thread> workers_;
@@ -69,6 +72,7 @@ class StressEngine {
   std::atomic<bool> running_{false};
   std::atomic<int> ready_{0};  // 起跑线：所有线程就绪后一起开跑
   std::atomic<bool> go_{false};
+  std::atomic<long long> solutions_{0};
   std::chrono::steady_clock::time_point startTime_{};
   std::chrono::steady_clock::time_point stopTime_{};
   int threadCount_ = 0;
@@ -77,5 +81,10 @@ class StressEngine {
 
 // 设备 CPU 信息（内核/ABI/核数/最高频率），返回 JSON。
 std::string CpuInfoJson();
+
+// 运行日志：工作线程往里写，UI 主动 drain（取走并清空）。
+// 日志只存在内存里的环形缓冲，进程结束自动消失，不落盘、不需要清理文件。
+void ClearLog();
+std::string DrainLog();
 
 }  // namespace cst

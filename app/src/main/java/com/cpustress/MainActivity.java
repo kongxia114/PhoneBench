@@ -35,8 +35,10 @@ import java.util.Locale;
 public class MainActivity extends Activity {
 
     private static final long TICK_MS = 500L;
-    private static final String[] MODE_NAMES = {"整数吞吐 (ALU)", "浮点 FMA (FPU)", "内存带宽 (MEM)"};
-    private static final String[] MODE_SHORT = {"整数", "浮点", "内存带宽"};
+    private static final String[] MODE_NAMES = {
+            "整数吞吐 (ALU)", "浮点 FMA (FPU)", "内存带宽 (MEM)", "国际象棋 (N 皇后)"
+    };
+    private static final String[] MODE_SHORT = {"整数", "浮点", "内存带宽", "国际象棋"};
 
     private final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -57,6 +59,9 @@ public class MainActivity extends Activity {
     private TextView utilHint;
     private TextView statusView;
     private TextView debugView;
+    private TextView logView;
+    private ScrollView logScroll;
+    private final StringBuilder logText = new StringBuilder();
 
     private int cores = 1;
     private boolean debugOn = false;
@@ -66,6 +71,7 @@ public class MainActivity extends Activity {
         public void run() {
             sampleSystem();
             refreshStatus();
+            appendLog(NativeBridge.drainLog());
             handler.postDelayed(this, TICK_MS);
         }
     };
@@ -121,7 +127,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacks(ticker);
-        NativeBridge.stopNative();
+        cleanupOnExit();
         super.onDestroy();
     }
 
@@ -167,6 +173,7 @@ public class MainActivity extends Activity {
         root.addView(buildChartCard());
         root.addView(buildTestCard());
         root.addView(buildStatusCard());
+        root.addView(buildLogCard());
         root.addView(buildActions());
 
         ScrollView scroll = new ScrollView(this);
@@ -398,8 +405,81 @@ public class MainActivity extends Activity {
         }
     }
 
-    private View buildActions() {
-        LinearLayout row = Ui.row(this);
+    /** 运行日志卡：原生层把日志写进内存缓冲，这里每 500ms drain 一次追加显示。 */
+    private View buildLogCard() {
+        LinearLayout card = Ui.card(this);
+        LinearLayout.LayoutParams cardLp = Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        card.setLayoutParams(Ui.margins(cardLp, this, 0, 12, 0, 0));
+
+        card.addView(Ui.label(this, "运行日志"));
+        logView = Ui.text(this, "（暂无日志）", 10.5f, Theme.textDim, true);
+        logScroll = new ScrollView(this);
+        logScroll.setVerticalScrollBarEnabled(true);
+        logScroll.addView(logView);
+        card.addView(logScroll, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, 118)), this, 0, 8, 0, 0));
+        return card;
+    }
+
+    private void appendLog(String chunk) {
+        if (chunk == null || chunk.isEmpty() || logView == null) {
+            return;
+        }
+        logText.append(chunk);
+        if (logText.length() > 12000) {
+            final int cut = logText.indexOf("\n", logText.length() - 12000);
+            if (cut > 0) {
+                logText.delete(0, cut + 1);
+            }
+        }
+        logView.setTextColor(Theme.text);
+        logView.setText(logText);
+        logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private void clearLogView() {
+        logText.setLength(0);
+        if (logView != null) {
+            logView.setTextColor(Theme.textDim);
+            logView.setText("（暂无日志）");
+        }
+    }
+
+    /** 退出时清理：停线程 + 清日志缓冲 + 清缓存目录里的残留文件。 */
+    private void cleanupOnExit() {
+        try {
+            NativeBridge.stopNative();
+        } catch (Throwable ignored) {
+            // 库未加载时忽略
+        }
+        try {
+            NativeBridge.clearLog();
+        } catch (Throwable ignored) {
+            // 同上
+        }
+        deleteChildren(getCacheDir());
+        deleteChildren(getExternalCacheDir());
+    }
+
+    private static void deleteChildren(java.io.File dir) {
+        if (dir == null || !dir.isDirectory()) {
+            return;
+        }
+        final java.io.File[] children = dir.listFiles();
+        if (children == null) {
+            return;
+        }
+        for (java.io.File child : children) {
+            if (child.isDirectory()) {
+                deleteChildren(child);
+            }
+            //noinspection ResultOfMethodCallIgnored
+            child.delete();
+        }
+    }
+
+    private View buildActions() {        LinearLayout row = Ui.row(this);
         LinearLayout.LayoutParams rowLp = Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         row.setLayoutParams(Ui.margins(rowLp, this, 0, 16, 0, 0));
@@ -578,6 +658,7 @@ public class MainActivity extends Activity {
             return;
         }
         updateButtons(true);
+        clearLogView();
         refreshStatus();
     }
 
@@ -626,6 +707,8 @@ public class MainActivity extends Activity {
                 sb.append("浮点算力  ").append(String.format(Locale.US, "%.3f GFLOP/s", gflops)).append('\n');
             } else if ("memory".equals(mode)) {
                 sb.append("内存带宽  ").append(String.format(Locale.US, "%.2f GB/s", gbps)).append('\n');
+            } else if ("chess".equals(mode)) {
+                sb.append("解数      ").append(s.optLong("solutions", 0)).append('\n');
             }
             sb.append("单线程    ").append(opsText(min)).append(" ~ ").append(opsText(max)).append('\n');
             sb.append("均衡度    ").append(String.format(Locale.US, "%.0f%%",
@@ -649,6 +732,7 @@ public class MainActivity extends Activity {
     private static String modeLabel(String mode) {
         if ("float".equals(mode)) return MODE_SHORT[1];
         if ("memory".equals(mode)) return MODE_SHORT[2];
+        if ("chess".equals(mode)) return MODE_SHORT[3];
         return MODE_SHORT[0];
     }
 

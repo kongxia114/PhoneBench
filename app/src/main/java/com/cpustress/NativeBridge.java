@@ -14,6 +14,7 @@ public final class NativeBridge {
     public static final int MODE_INTEGER = 0;
     public static final int MODE_FLOAT = 1;
     public static final int MODE_MEMORY = 2;
+    public static final int MODE_CHESS = 3;
 
     private NativeBridge() {
     }
@@ -38,4 +39,12 @@ public final class NativeBridge {
      * 首次调用没有历史数据，利用率返回 0，之后按两次采样的差分计算。
      */
     public static native String systemStatsJson();
+
+    /**
+     * 取走并清空原生层的运行日志（每行以 \n 分隔，可能为空串）。
+     * 日志只存在内存里，进程结束即消失，不会在设备上留文件。
+     */
+    public static native String drainLog();
+
+    public static native void clearLog();
 }

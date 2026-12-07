@@ -1,10 +1,11 @@
 #include "stress_engine.h"
 
 #include <algorithm>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <utility>
+#include <deque>
 
 namespace cst {
 namespace {
@@ -12,9 +13,27 @@ namespace {
 constexpr size_t kMemBufferBytes = 4u * 1024u * 1024u;  // 每线程 4 MB
 constexpr long long kIntRoundsPerChunk = 1 << 18;        // 每次 3*2^18 个整数 op
 constexpr long long kFmaPerChunk = 1 << 16;              // 每次 8*2^16 个 FMA
+constexpr int kChessN = 13;                              // 13 皇后（搜索量足够压满）
+constexpr int kLogCapacity = 400;
 
 volatile unsigned long long g_sink_u64 = 0;
 volatile float g_sink_f32 = 0.0f;
+
+std::mutex g_logMutex;
+std::deque<std::string> g_logs;
+
+void LogLine(const char* fmt, ...) {
+  char buf[256];
+  va_list args;
+  va_start(args, fmt);
+  std::vsnprintf(buf, sizeof(buf), fmt, args);
+  va_end(args);
+  std::lock_guard<std::mutex> lock(g_logMutex);
+  if (static_cast<int>(g_logs.size()) >= kLogCapacity) {
+    g_logs.pop_front();
+  }
+  g_logs.emplace_back(buf);
+}
 
 // 整数吞吐：移位 + 异或链，每次 3 个 op（3 条 ALU 指令）。
 unsigned long long IntChunk(unsigned long long seed, long long rounds, long long* ops) {
@@ -60,6 +79,38 @@ unsigned long long MemChunk(unsigned char* buf, size_t bytes, long long* ops) {
   }
   *ops += static_cast<long long>(bytes / 8);
   return acc;
+}
+
+// ---------------------------------------------------------------- 国际象棋（N 皇后）
+
+struct ChessWork {
+  long long nodes = 0;
+  long long solutions = 0;
+  int guard = 0;
+};
+
+// 位棋盘回溯：cols / d1 / d2 分别表示列、两条对角线已被占用的掩码。
+// 每个搜索节点记 1 个 op，和 PC 上"国际象棋压力测试"看节点数的口径一致。
+void QueenRec(int n, int row, unsigned cols, unsigned d1, unsigned d2, ChessWork* work,
+              const std::atomic<bool>* stop, bool* aborted) {
+  if (row == n) {
+    ++work->solutions;
+    ++work->nodes;
+    return;
+  }
+  if (((work->guard++) & 0x1FFF) == 0 && stop->load(std::memory_order_relaxed)) {
+    *aborted = true;
+    return;
+  }
+  const unsigned full = (1u << n) - 1u;
+  unsigned mask = ~(cols | d1 | d2) & full;
+  while (mask != 0) {
+    const unsigned bit = mask & (~mask + 1u);
+    mask ^= bit;
+    ++work->nodes;
+    QueenRec(n, row + 1, cols | bit, (d1 | bit) << 1, (d2 | bit) >> 1, work, stop, aborted);
+    if (*aborted) return;
+  }
 }
 
 int ClampThreads(int threads) {
@@ -128,6 +179,7 @@ const char* ModeKey(StressMode mode) {
   switch (mode) {
     case kModeFloat: return "float";
     case kModeMemory: return "memory";
+    case kModeChess: return "chess";
     default: return "integer";
   }
 }
@@ -136,8 +188,26 @@ const char* ModeLabel(StressMode mode) {
   switch (mode) {
     case kModeFloat: return "浮点 FMA";
     case kModeMemory: return "内存带宽";
+    case kModeChess: return "国际象棋 N 皇后";
     default: return "整数";
   }
+}
+
+void ClearLog() {
+  std::lock_guard<std::mutex> lock(g_logMutex);
+  g_logs.clear();
+}
+
+std::string DrainLog() {
+  std::lock_guard<std::mutex> lock(g_logMutex);
+  if (g_logs.empty()) return std::string();
+  std::string out;
+  for (const std::string& line : g_logs) {
+    out += line;
+    out.push_back('\n');
+  }
+  g_logs.clear();
+  return out;
 }
 
 StressEngine& StressEngine::Instance() {
@@ -163,6 +233,7 @@ bool StressEngine::Start(int threadCount, StressMode mode, std::string* error) {
 
   threadCount_ = threads;
   mode_ = mode;
+  solutions_.store(0, std::memory_order_relaxed);
   stop_.store(false, std::memory_order_relaxed);
   running_.store(true, std::memory_order_relaxed);
   ready_.store(0, std::memory_order_relaxed);
@@ -170,9 +241,19 @@ bool StressEngine::Start(int threadCount, StressMode mode, std::string* error) {
   startTime_ = std::chrono::steady_clock::now();
   stopTime_ = startTime_;
 
+  ClearLog();
+  LogLine("开始测试：%s，线程 %d", ModeLabel(mode), threads);
+  if (mode == kModeChess) {
+    LogLine("棋盘 %dx%d，搜索节点计数（每节点 1 op），完成一轮会自动重跑", kChessN, kChessN);
+  }
+
   workers_.reserve(static_cast<size_t>(threads));
   for (int i = 0; i < threads; ++i) {
-    workers_.emplace_back(&StressEngine::WorkerMain, this, i, static_cast<int>(mode), 0);
+    if (mode == kModeChess) {
+      workers_.emplace_back(&StressEngine::ChessWorker, this, i, threads);
+    } else {
+      workers_.emplace_back(&StressEngine::WorkerMain, this, i, static_cast<int>(mode), 0);
+    }
   }
 
   // 等所有线程就位，再一起开跑，保证各线程统计窗口一致。
@@ -196,6 +277,7 @@ void StressEngine::Stop() {
   workers_.clear();
   stopTime_ = std::chrono::steady_clock::now();
   running_.store(false, std::memory_order_relaxed);
+  LogLine("已停止测试");
 }
 
 void StressEngine::WorkerMain(int index, int mode, long long /*iterationsPerChunk*/) {
@@ -240,17 +322,56 @@ void StressEngine::WorkerMain(int index, int mode, long long /*iterationsPerChun
   }
 }
 
+void StressEngine::ChessWorker(int index, int threads) {
+  ready_.fetch_add(1, std::memory_order_release);
+  while (!go_.load(std::memory_order_acquire)) {
+    if (stop_.load(std::memory_order_relaxed)) return;
+    std::this_thread::yield();
+  }
+
+  std::atomic<long long>& counter = ops_[static_cast<size_t>(index)];
+  long long totalNodes = 0;
+  long long localSolutions = 0;
+  const auto start = std::chrono::steady_clock::now();
+  auto lastLog = start;
+
+  while (!stop_.load(std::memory_order_relaxed)) {
+    ChessWork work;
+    bool aborted = false;
+    // 每个线程只解自己负责的起始列，避免重复劳动
+    for (int col = index; col < kChessN && !aborted; col += threads) {
+      const unsigned bit = 1u << col;
+      ++work.nodes;
+      QueenRec(kChessN, 1, bit, bit << 1, bit >> 1, &work, &stop_, &aborted);
+    }
+    totalNodes += work.nodes;
+    localSolutions += work.solutions;
+    solutions_.fetch_add(work.solutions, std::memory_order_relaxed);
+    counter.store(totalNodes, std::memory_order_relaxed);
+
+    const auto now = std::chrono::steady_clock::now();
+    if (now - lastLog > std::chrono::milliseconds(1200)) {
+      const double secs = std::chrono::duration<double>(now - start).count();
+      const double mrate = secs > 0.0 ? (static_cast<double>(totalNodes) / secs) / 1e6 : 0.0;
+      LogLine("T%-2d 节点 %8.1f M   速率 %8.1f M/s   解 %lld", index,
+              static_cast<double>(totalNodes) / 1e6, mrate, localSolutions);
+      lastLog = now;
+    }
+    if (aborted) break;
+  }
+}
+
 Snapshot StressEngine::TakeSnapshot() const {
   std::lock_guard<std::mutex> lock(mutex_);
   Snapshot s;
   s.running = running_.load(std::memory_order_relaxed);
   s.mode = mode_;
   s.threadCount = threadCount_;
+  s.solutions = solutions_.load(std::memory_order_relaxed);
   if (threadCount_ <= 0) return s;
 
   const auto end = s.running ? std::chrono::steady_clock::now() : stopTime_;
-  const double elapsed =
-      std::chrono::duration<double>(end - startTime_).count();
+  const double elapsed = std::chrono::duration<double>(end - startTime_).count();
   s.elapsedSec = elapsed > 0.0 ? elapsed : 0.0;
 
   s.perThreadOpsPerSec.reserve(static_cast<size_t>(threadCount_));
@@ -285,9 +406,10 @@ std::string StressEngine::SnapshotJson() const {
   std::snprintf(buf, sizeof(buf),
                 ",\"threads\":%d,\"elapsed_sec\":%.3f,\"total_ops\":%lld,"
                 "\"total_ops_per_sec\":%.3f,\"gflops\":%.4f,\"gbps\":%.4f,"
+                "\"solutions\":%lld,"
                 "\"min_thread_ops_per_sec\":%.3f,\"max_thread_ops_per_sec\":%.3f,\"per_thread_ops_per_sec\":[",
                 s.threadCount, s.elapsedSec, s.totalOps, s.totalOpsPerSec, s.gflops, s.gbps,
-                s.minThreadOpsPerSec, s.maxThreadOpsPerSec);
+                s.solutions, s.minThreadOpsPerSec, s.maxThreadOpsPerSec);
   out.append(buf);
   for (size_t i = 0; i < s.perThreadOpsPerSec.size(); ++i) {
     if (i != 0) out.push_back(',');
@@ -345,7 +467,6 @@ std::string CpuInfoJson() {
     if (!ReadFileToString(path, &value)) break;
     if (!first) out.push_back(',');
     first = false;
-    // 去掉换行
     while (!value.empty() && (value.back() == '\n' || value.back() == '\r')) value.pop_back();
     out.append(value.empty() ? "0" : value);
   }

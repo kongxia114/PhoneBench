@@ -53,6 +53,17 @@ JNIEXPORT jstring JNICALL Java_com_cpustress_NativeBridge_systemStatsJson(JNIEnv
   return ToJavaString(env, cst::SystemStatsJson());
 }
 
+// 取走并清空运行日志（引擎内部只保留内存环形缓冲，不落盘）
+JNIEXPORT jstring JNICALL Java_com_cpustress_NativeBridge_drainLog(JNIEnv* env,
+                                                                  jclass /*clazz*/) {
+  return ToJavaString(env, cst::DrainLog());
+}
+
+JNIEXPORT void JNICALL Java_com_cpustress_NativeBridge_clearLog(JNIEnv* /*env*/,
+                                                              jclass /*clazz*/) {
+  cst::ClearLog();
+}
+
 jint JNI_OnLoad(JavaVM* /*vm*/, void* /*reserved*/) { return JNI_VERSION_1_6; }
 
 }  // extern "C"
