@@ -1,0 +1,30 @@
+# Gradle
+.gradle/
+build/
+app/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# 本机相关配置
+local.properties
+*.iml
+.idea/
+.cxx/
+
+# VS
+.vs/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+
+# 原生编译中间产物
+native/obj/
+native/bin/
+
+# 原生产物（由 native 工程生成，不必入库）
+app/src/main/jniLibs/**/*.so
+app/src/main/jniLibs/**/*.recipe
+
+# 其他
+*.log
+.DS_Store

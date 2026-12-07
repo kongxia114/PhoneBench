@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  NDK r27c 兼容性修正
+  ==================================================================
+  VS 2026 的 Android C++ 工程属性（Application Type\Android\3.0）仍然按
+  NDK r21 时代的目录结构编写，而本机安装的是 NDK r27c：
+    * libc++ 头文件已从 sources\cxx-stl\... 移到 sysroot\usr\include\c++\v1
+    * 运行时库已从 sources\cxx-stl\... 移到 sysroot\usr\lib\<triple>\<api>
+  若不做修正，会出现：
+    <cstdio> tried including <stdio.h> ... （头文件顺序错）
+    ld.lld: cannot open crtbegin_so.o / unable to find -llog / -landroid
+  本文件在 Microsoft.Cpp.props 之后导入，用于统一覆盖这些设置。
+
+  新增工程时 import 本文件即可，不要改 VS 安装目录里的全局属性。
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <AndroidNdkSysroot Condition="'$(AndroidNdkSysroot)' == ''">$(VS_NdkRoot)\toolchains\llvm\prebuilt\windows-x86_64\sysroot</AndroidNdkSysroot>
+
+    <!-- jniLibs 下的 ABI 目录名 -->
+    <AndroidAbiFolder Condition="'$(Platform)' == 'ARM'">armeabi-v7a</AndroidAbiFolder>
+    <AndroidAbiFolder Condition="'$(Platform)' == 'ARM64'">arm64-v8a</AndroidAbiFolder>
+    <AndroidAbiFolder Condition="'$(Platform)' == 'x86'">x86</AndroidAbiFolder>
+    <AndroidAbiFolder Condition="'$(Platform)' == 'x64'">x86_64</AndroidAbiFolder>
+
+    <!-- 注意：OutDir/IntDir 在 vcxproj 的 Globals 里设置（必须在 Cpp.props 之前才生效） -->
+
+    <!-- VS 默认只链接 log / android；fmaf 等数学函数需要 libm -->
+    <LibraryDependencies>m;log;android</LibraryDependencies>
+
+    <!-- r27c 里已没有 gdbserver / sources\cxx-stl 这些旧路径。
+         这两个属性只用于生成 "APK recipe"（VS 用来把 .so 拷进 jniLibs），
+         路径不存在会让打包工程报 MSB3030；置空即可，链接不受影响。 -->
+    <GdbServerPath></GdbServerPath>
+    <StlAdditionalDependencies></StlAdditionalDependencies>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <!-- libc++ 头文件必须排在 C 标准库 (usr\include) 之前 -->
+      <ISystem>$(AndroidNdkSysroot)\usr\include\c++\v1;$(AndroidNdkSysroot)\usr\include;$(LLVMToolchainPrebuiltRoot)\lib64\clang\$(LLVMVersion)\include;$(VS_NDKRoot)\sources\android\support\include</ISystem>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <!-- crtbegin_so.o / liblog.so / libandroid.so 在 <triple>\<api> 子目录 -->
+      <AdditionalLibraryDirectories>$(AndroidNdkSysroot)\usr\lib\$(AndroidHeaderTriple)\$(AndroidAPILevelNumber);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+    </Link>
+  </ItemDefinitionGroup>
+</Project>

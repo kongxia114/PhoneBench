@@ -1,0 +1,41 @@
+package com.cpustress;
+
+/**
+ * 原生库入口：CPU 压力测试的全部计算逻辑都在 native/src 里的 C++ 代码中。
+ * 新增 native 方法时，记得在 native/src/jni_bridge.cpp 里按
+ * Java_com_cpustress_NativeBridge_<方法名> 的规则导出。
+ */
+public final class NativeBridge {
+
+    static {
+        System.loadLibrary("cpustress");
+    }
+
+    public static final int MODE_INTEGER = 0;
+    public static final int MODE_FLOAT = 1;
+    public static final int MODE_MEMORY = 2;
+
+    private NativeBridge() {
+    }
+
+    /** 启动压力测试；threads 会被限制在 1..256，返回是否启动成功。 */
+    public static native boolean startNative(int threads, int mode);
+
+    /** 停止压力测试并等待工作线程退出。 */
+    public static native void stopNative();
+
+    public static native boolean isRunningNative();
+
+    /** 当前统计快照（JSON，字段见 stress_engine.cpp 的 SnapshotJson）。 */
+    public static native String snapshotJson();
+
+    /** 设备 CPU 信息（JSON）。 */
+    public static native String cpuInfoJson();
+
+    /**
+     * 系统实时状态（JSON）：{"cores":8,"util_total":37.5,"util_per_core":[..],
+     * "freq_mhz":[..],"temp_c":46.2}。temp_c &lt; 0 表示读不到温度。
+     * 首次调用没有历史数据，利用率返回 0，之后按两次采样的差分计算。
+     */
+    public static native String systemStatsJson();
+}
