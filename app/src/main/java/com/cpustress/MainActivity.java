@@ -712,7 +712,7 @@ public class MainActivity extends Activity {
             } else if ("memory".equals(mode)) {
                 sb.append("内存带宽  ").append(String.format(Locale.US, "%.2f GB/s", gbps)).append('\n');
             } else if ("chess".equals(mode)) {
-                sb.append("解数      ").append(s.optLong("solutions", 0)).append('\n');
+                sb.append("解数      ").append(formatCount(s.optLong("solutions", 0))).append('\n');
             }
             sb.append("单线程    ").append(opsText(min)).append(" ~ ").append(opsText(max)).append('\n');
             sb.append("均衡度    ").append(String.format(Locale.US, "%.0f%%",
@@ -738,6 +738,20 @@ public class MainActivity extends Activity {
         if ("memory".equals(mode)) return MODE_SHORT[2];
         if ("chess".equals(mode)) return MODE_SHORT[3];
         return MODE_SHORT[0];
+    }
+
+    /** 大数字紧凑显示：1.2G / 292.2M / 12.3K。 */
+    private static String formatCount(long value) {
+        if (value >= 1_000_000_000L) {
+            return String.format(Locale.US, "%.2f G", value / 1e9);
+        }
+        if (value >= 1_000_000L) {
+            return String.format(Locale.US, "%.2f M", value / 1e6);
+        }
+        if (value >= 1_000L) {
+            return String.format(Locale.US, "%.1f K", value / 1e3);
+        }
+        return String.valueOf(value);
     }
 
     private static String opsText(double ops) {

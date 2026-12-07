@@ -353,8 +353,9 @@ void StressEngine::ChessWorker(int index, int threads) {
     if (now - lastLog > std::chrono::milliseconds(1200)) {
       const double secs = std::chrono::duration<double>(now - start).count();
       const double mrate = secs > 0.0 ? (static_cast<double>(totalNodes) / secs) / 1e6 : 0.0;
-      LogLine("T%-2d 节点 %8.1f M   速率 %8.1f M/s   解 %lld", index,
-              static_cast<double>(totalNodes) / 1e6, mrate, localSolutions);
+      LogLine("T%-2d %7.1fM  节点 %6.1fM/s  解 %6.2fM", index,
+              static_cast<double>(totalNodes) / 1e6, mrate,
+              static_cast<double>(localSolutions) / 1e6);
       lastLog = now;
     }
     if (aborted) break;

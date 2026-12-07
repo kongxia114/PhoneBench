@@ -106,6 +106,20 @@ VS 2026 的 `Application Type\Android\3.0` 属性仍按 **NDK r21 时代的目�
 
 下载：仓库 → Actions → 对应 run → 页面底部 **Artifacts → cpustress-apk**。
 
+### 方式 D：发 Release（`.github/workflows/release.yml`）
+
+- 打 tag 即发版：`git tag v1.6 && git push origin v1.6`
+- 或在 Actions 页面手动 `Run workflow`，填 tag 名
+- 会跑 release + debug 两个 APK，并用 `softprops/action-gh-release` 建 Release、附上两个 APK
+
+签名：本机与 CI 共用 `keystore/cpustress.jks`（`cpustress` / `cpustress`），
+所以 GitHub 下载的包可以直接覆盖安装；更换签名会触发
+`INSTALL_FAILED_UPDATE_INCOMPATIBLE`，需先卸载旧包。
+
+> 原生库链接必须带 `-static-libstdc++`：CI 的 clang++ 默认链 `libc++_shared.so`，
+> APK 里没带就会一启动就 `dlopen failed`。工作流里有一步 `Verify no shared libc++ dependency`
+> 专门拦这个坑。
+
 为了让同一份代码在本机（VS/Windows）和 CI（Linux）都能编，做了两处可移植处理：
 
 - `gradle.properties` **不再写死** `org.gradle.java.home`（本机由 `build.ps1` / VS 提供 JDK 21）
@@ -159,6 +173,11 @@ adb shell am start -n com.cpustress/.MainActivity --ez light true
 - **整数吞吐**：移位+异或链，每次记 3 个 op（ALU 吞吐）。
 - **浮点吞吐**：8 路独立 FMA 累加，每次 FMA 记 2 FLOP（FPU 峰值算力，单位 GFLOP/s）。
 - **内存带宽**：每线程 4 MB 缓冲区做"读-累加-异或-回写"，按 8 字节/op 估算 GB/s。
+- **国际象棋（N 皇后）**：位棋盘回溯求解 13 皇后，每线程负责不同的起始列，
+  一个搜索节点记 1 op。13 皇后一轮约 4.75M 节点 / 73712 个解，跑完自动重开，
+  是四种模式里最接近 PC 上"国际象棋压力测试"的负载；运行中每个线程每秒左右打一行日志
+  （节点数 / 速率 / 已找到解数），UI 每 500ms drain 一次显示在"运行日志"卡片里。
+  日志只存在内存环形缓冲中，不落盘；退出时 `onDestroy` 会停线程、清日志缓冲、清缓存目录。
 - **统计口径**：所有线程用同一起跑线（barrier），`elapsed` 从统一起点算；
   单线程速率 = 该线程 op 数 / elapsed，所以"均衡度 = min/max"能直接看出调度是否均匀。
 - **快照**：`snapshotJson()` 每 500 ms 取一次，工作线程只做原子计数，不抢全局锁。
