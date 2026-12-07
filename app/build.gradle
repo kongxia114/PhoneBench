@@ -15,12 +15,23 @@ android {
         ndkPath localNdk.absolutePath
     }
 
+    // 固定签名：本机和 CI 用同一个 keystore，这样 GitHub 下载的包可以直接覆盖安装，
+    // 不会出现 INSTALL_FAILED_UPDATE_INCOMPATIBLE。仅用于测试分发，密钥同仓库内。
+    signingConfigs {
+        shared {
+            storeFile rootProject.file('keystore/cpustress.jks')
+            storePassword 'cpustress'
+            keyAlias 'cpustress'
+            keyPassword 'cpustress'
+        }
+    }
+
     defaultConfig {
         applicationId 'com.cpustress'
         minSdk 29
         targetSdk 36
-        versionCode 5
-        versionName '1.4'
+        versionCode 6
+        versionName '1.5'
 
         // 只打包已经编译好的 ABI。新增 ABI：在 VS 里编译对应平台（ARM=armeabi-v7a、
         // x86=x86），产物会落到 app/src/main/jniLibs/<abi>/，再把它加进下面的列表。
@@ -32,11 +43,11 @@ android {
     buildTypes {
         debug {
             debuggable true
+            signingConfig signingConfigs.shared
         }
         release {
             minifyEnabled false
-            // 方便直接 adb install release 包；正式发布时换成自己的签名
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.shared
         }
     }
 

@@ -47,11 +47,23 @@ jobs:
           NDK="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
           CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++"
           SRC="native/src/stress_engine.cpp native/src/system_stats.cpp native/src/jni_bridge.cpp"
-          FLAGS="-shared -fPIC -O2 -std=c++17 -fno-exceptions -fno-rtti"
-          LIBS="-lc++_static -lc++abi -llog -landroid -lm"
+          # 必须静态链 libc++（-static-libstdc++），否则运行期找不到 libc++_shared.so
+          FLAGS="-shared -fPIC -O2 -std=c++17 -fno-exceptions -fno-rtti -static-libstdc++"
+          LIBS="-llog -landroid -lm"
           mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/x86_64
           $CXX --target=aarch64-linux-android29 $FLAGS $SRC -o app/src/main/jniLibs/arm64-v8a/libcpustress.so $LIBS
           $CXX --target=x86_64-linux-android29  $FLAGS $SRC -o app/src/main/jniLibs/x86_64/libcpustress.so  $LIBS
+
+      - name: Verify no shared libc++ dependency
+        run: |
+          set -e
+          READELF="$ANDROID_SDK_ROOT/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          for so in app/src/main/jniLibs/*/*.so; do
+            if "$READELF" -d "$so" | grep -q 'libc++_shared'; then
+              echo "ERROR: $so 依赖 libc++_shared.so"
+              exit 1
+            fi
+          done
 
       - name: Assemble release APK
         run: |

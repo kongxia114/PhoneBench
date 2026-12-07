@@ -92,8 +92,12 @@ public class MainActivity extends Activity {
         updateButtons(false);
 
         // 调试用：
-        //   adb shell am start -n com.cpustress/.MainActivity --ez grid true --ez run true
-        // --ez grid 进入每核格子视图，--ez run 直接开始压测（方便截图/自动化验证）
+        //   adb shell am start -n com.cpustress/.MainActivity --ez grid true --ez run true --ei mode 3
+        // --ez grid 每核格子，--ez run 自动开始，--ei mode 预设测试类型（0..3，3=国际象棋）
+        final int presetMode = getIntent().getIntExtra("mode", -1);
+        if (presetMode >= 0 && presetMode < MODE_NAMES.length) {
+            modeSelector.setSelectedIndex(presetMode);
+        }
         if (getIntent().getBooleanExtra("grid", false)) {
             perCoreSwitch.setChecked(true, false);
             applyChartMode(true);
