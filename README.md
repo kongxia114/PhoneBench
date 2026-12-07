@@ -1,5 +1,7 @@
 # CPU Stress Test — Visual Studio Android (C++) 开发环境
 
+<img src="docs/icon.png" width="96" alt="app icon" />
+
 面向 **CPU 性能测试** 的 Android 原生（C++）工程骨架：C++ 原生库用 Visual Studio 2026 编译，
 Gradle 负责打 APK，VS 里可以直接 F5 部署到设备（若已连接）。
 
@@ -119,6 +121,21 @@ VS 2026 的 `Application Type\Android\3.0` 属性仍按 **NDK r21 时代的目�
 > 原生库链接必须带 `-static-libstdc++`：CI 的 clang++ 默认链 `libc++_shared.so`，
 > APK 里没带就会一启动就 `dlopen failed`。工作流里有一步 `Verify no shared libc++ dependency`
 > 专门拦这个坑。
+
+> 还要带 `-Wl,-z,max-page-size=16384`：Android 15+ 的 16KB 页设备要求 ELF LOAD 段按 16KB
+> 对齐，否则系统会提示"应用不符合 16 KB 对齐要求"。本机 VS 工程的 `AdditionalOptions`
+> 和两个 workflow 里都已加上。
+
+### 图标
+
+`tools/make_icon.py`（Pillow）生成各密度 PNG：深色底 + 微弱网格 + 青色 CPU 芯片 + 绿色上升折线；
+自适应图标另写了 `res/drawable/ic_launcher_background.xml`、`ic_launcher_foreground.xml`、
+`ic_launcher_monochrome.xml` 与 `res/mipmap-anydpi-v26/ic_launcher(.round).xml`。
+改配色后重跑脚本即可：
+
+```powershell
+python tools/make_icon.py
+```
 
 为了让同一份代码在本机（VS/Windows）和 CI（Linux）都能编，做了两处可移植处理：
 

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标前景：CPU 芯片 + 上升折线。内容控制在中心 66x66 安全区内。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 引脚：上下左右各 3 根 -->
+    <path
+        android:pathData="M43,30v-6 M54,30v-6 M65,30v-6 M43,78v6 M54,78v6 M65,78v6 M30,43h-6 M30,54h-6 M30,65h-6 M78,43h6 M78,54h6 M78,65h6"
+        android:strokeColor="#4CC2FF"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round" />
+
+    <!-- 芯片本体：淡色填充 + 青色描边 -->
+    <path
+        android:pathData="M42,36h24a6,6 0 0 1 6,6v24a6,6 0 0 1 -6,6h-24a6,6 0 0 1 -6,-6v-24a6,6 0 0 1 6,-6z"
+        android:fillColor="#2A4CC2FF"
+        android:strokeColor="#4CC2FF"
+        android:strokeWidth="3.4" />
+
+    <!-- 芯片内的上升折线 -->
+    <path
+        android:pathData="M41,62L48,52L54,58L61,49L66,46"
+        android:strokeColor="#7BD88F"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M66,46m-2.4,0a2.4,2.4 0 1,0 4.8,0a2.4,2.4 0 1,0 -4.8,0"
+        android:fillColor="#7BD88F" />
+</vector>

@@ -207,8 +207,14 @@ public class MainActivity extends Activity {
 
     private View buildHeader() {
         LinearLayout row = Ui.row(this);
-        TextView title = Ui.text(this, "CPU 压力测试", 15f, Theme.textDim, false);
-        row.addView(title, Ui.lpWeight(1f));
+
+        LinearLayout titleBox = new LinearLayout(this);
+        titleBox.setOrientation(LinearLayout.VERTICAL);
+        titleBox.addView(Ui.text(this, "CPU 压力测试", 15f, Theme.textDim, false));
+        titleBox.addView(Ui.text(this, "v" + appVersion() + " · 4 种压力模式", 10.5f,
+                Theme.textDim, false), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 2, 0, 0));
+        row.addView(titleBox, Ui.lpWeight(1f));
 
         FlatButton themeButton = new FlatButton(this, "深色 / 浅色 切换");
         themeButton.setTextSizeCompat(12.5f);
@@ -220,6 +226,15 @@ public class MainActivity extends Activity {
         });
         row.addView(themeButton);
         return row;
+    }
+
+    /** 应用版本号（来自 AndroidManifest / build.gradle 的 versionName）。 */
+    private String appVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "?";
+        }
     }
 
     private View buildDeviceCard() {
