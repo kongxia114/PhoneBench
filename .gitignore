@@ -2,13 +2,13 @@
 .gradle/
 build/
 app/build/
+app/.cxx/
 !gradle/wrapper/gradle-wrapper.jar
 
 # 本机相关配置
 local.properties
 *.iml
 .idea/
-.cxx/
 
 # VS
 .vs/
@@ -17,11 +17,15 @@ local.properties
 *.VC.db
 *.VC.opendb
 
+# VS 转换/备份产物
+Backup*/
+UpgradeLog*.htm
+
 # 原生编译中间产物
 native/obj/
 native/bin/
 
-# 原生产物（由 native 工程生成，不必入库）
+# 原生产物（本机由 VS 生成，CI 由 NDK clang 生成，都不入库）
 app/src/main/jniLibs/**/*.so
 app/src/main/jniLibs/**/*.recipe
 

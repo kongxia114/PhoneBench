@@ -7,10 +7,13 @@ android {
     compileSdk 36
     buildToolsVersion '37.0.0'
 
-    // NDK 由 VS 装在外置目录（不在 SDK\ndk 下），指定路径后 AGP 才能找到 llvm-strip
-    // 来裁剪 .so 里的调试符号（否则会原样打包，APK 变大）
-    ndkPath 'C:/Program Files (x86)/Android/AndroidNDK/android-ndk-r27c'
+    // NDK：本机由 VS 装在外置目录（不在 SDK\ndk 下），CI 上则在 $ANDROID_SDK_ROOT/ndk/<version>。
+    // 只有本机路径存在时才显式指定，否则交给 AGP 用 ndkVersion 自己找。
     ndkVersion '27.2.12479018'
+    def localNdk = file('C:/Program Files (x86)/Android/AndroidNDK/android-ndk-r27c')
+    if (localNdk.exists()) {
+        ndkPath localNdk.absolutePath
+    }
 
     defaultConfig {
         applicationId 'com.cpustress'
