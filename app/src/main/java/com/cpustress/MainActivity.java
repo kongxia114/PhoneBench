@@ -282,7 +282,7 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- 页面切换动画
 
-    private static final long PAGE_ANIM_MS = 240L;
+    private static final long PAGE_ANIM_MS = 260L;
 
     /** 系统「动画时长」为 0 时直接瞬切（尊重开发者选项里的关闭动画）。 */
     private float animScale() {
@@ -359,36 +359,50 @@ public class MainActivity extends Activity {
             return;
         }
 
-        // 两页都保持不透明，避免文字叠影：
-        //   进入 = 新页从右侧推入盖住旧页；返回 = 旧页向右滑走、露出下面一页。
+        // 微信式整页推入：新页从屏幕外的右侧整页滑进来，旧页原地不动（不视差、不淡入）；
+        // 返回时当前页整页向右滑出、下面一页原地露出。这是最接近系统返回的观感。
+        final float pageWidth = width <= 0 ? 1080f : width;
+        final android.view.animation.Interpolator ease =
+                new android.view.animation.DecelerateInterpolator(1.6f);
+
         target.animate().cancel();
         target.setAlpha(1f);
+        current.animate().cancel();
+        current.setAlpha(1f);
+        current.setTranslationX(0f);
+
         if (forward) {
-            target.setTranslationX(width * 0.34f);
+            target.setTranslationX(pageWidth);
+            target.setElevation(Ui.dp(this, 10));
             target.animate()
                     .translationX(0f)
                     .setDuration(duration)
-                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
+                    .setInterpolator(ease)
+                    .withEndAction(() -> target.setElevation(0f))
                     .start();
+            target.postDelayed(() -> {
+                pageAnimating = false;
+                current.setVisibility(View.GONE);
+                current.setTranslationX(0f);
+                current.setAlpha(1f);
+            }, duration + 24);
         } else {
             target.setTranslationX(0f);
+            target.setElevation(0f);
+            current.setElevation(Ui.dp(this, 10));
+            current.animate()
+                    .translationX(pageWidth)
+                    .setDuration(duration)
+                    .setInterpolator(ease)
+                    .withEndAction(() -> {
+                        pageAnimating = false;
+                        current.setVisibility(View.GONE);
+                        current.setTranslationX(0f);
+                        current.setAlpha(1f);
+                        current.setElevation(0f);
+                    })
+                    .start();
         }
-
-        current.animate().cancel();
-        current.setTranslationX(0f);
-        current.setAlpha(1f);
-        current.animate()
-                .translationX(forward ? -width * 0.22f : width * 0.30f)
-                .setDuration(duration)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.2f))
-                .withEndAction(() -> {
-                    pageAnimating = false;
-                    current.setVisibility(View.GONE);
-                    current.setTranslationX(0f);
-                    current.setAlpha(1f);
-                })
-                .start();
-        target.postDelayed(() -> pageAnimating = false, duration + 40);
     }
 
     /** 按下时的缩放 + 微透明反馈，抬起/取消时带一点回弹。 */
