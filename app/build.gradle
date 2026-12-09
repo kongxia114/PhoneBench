@@ -30,8 +30,8 @@ android {
         applicationId 'com.cpustress'
         minSdk 29
         targetSdk 36
-        versionCode 14
-        versionName '2.3'
+        versionCode 15
+        versionName '2.4'
 
         // 只打包已经编译好的 ABI。新增 ABI：在 VS 里编译对应平台（ARM=armeabi-v7a、
         // x86=x86），产物会落到 app/src/main/jniLibs/<abi>/，再把它加进下面的列表。

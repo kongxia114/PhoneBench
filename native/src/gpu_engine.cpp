@@ -191,6 +191,17 @@ void SetGpuRootEnabled(bool enabled) {
   g_kgsl = KgslState();  // 重新探测（下次采样时再决定走直读 / root / 不可用）
 }
 
+bool IsRootAvailable() {
+  static bool checked = false;
+  static bool available = false;
+  if (!checked) {
+    const std::string which = RunCommand("command -v su 2>/dev/null");
+    available = which.find("su") != std::string::npos;
+    checked = true;
+  }
+  return available;
+}
+
 GpuEngine& GpuEngine::Instance() {
   static GpuEngine engine;
   return engine;

@@ -99,6 +99,7 @@ public class ToggleSwitch extends View {
         int on = Theme.accent;
         int color = blend(off, on, progress);
         trackPaint.setColor(color);
+        trackPaint.setAlpha(isEnabled() ? 255 : 90);
         trackRect.set(0, 0, w, h);
         canvas.drawRoundRect(trackRect, radius, radius, trackPaint);
 
@@ -106,6 +107,7 @@ public class ToggleSwitch extends View {
         final float minX = radius;
         final float maxX = w - radius;
         final float cx = minX + (maxX - minX) * progress;
+        knobPaint.setAlpha(isEnabled() ? 255 : 110);
         canvas.drawCircle(cx, h / 2f, knobRadius, knobPaint);
     }
 

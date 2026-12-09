@@ -1,41 +1,71 @@
 package com.cpustress.ui;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
 
 /**
- * 深色 / 浅色主题。切换后 Activity 会 recreate()，界面用新调色板重绘。
- * 颜色集中在这里，想换配色只改这一个文件。
+ * 主题：支持「跟随系统」/「强制深色」/「强制浅色」三种模式。
+ * 模式存在 "cpustress-ui" 里；界面重建（recreate）后用新调色板重绘。
  */
 public final class Theme {
 
-    private Theme() {
-    }
+    public static final int MODE_SYSTEM = 0;
+    public static final int MODE_DARK = 1;
+    public static final int MODE_LIGHT = 2;
 
+    private static final String PREFS = "cpustress-ui";
+
+    public static int mode = MODE_SYSTEM;
     public static boolean dark = true;
 
     public static int background;
     public static int card;
     public static int cardStroke;
-    public static int panel;      // 图表内部底色
+    public static int panel;
     public static int text;
     public static int textDim;
     public static int accent;
     public static int accentSoft;
     public static int good;
-    public static int track;      // 开关关闭时的轨道
+    public static int track;
     public static int divider;
 
+    private Theme() {
+    }
+
     public static void load(Context context) {
-        dark = context.getSharedPreferences("cpustress-ui", Context.MODE_PRIVATE)
-                .getBoolean("dark", true);
+        final SharedPreferences p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        mode = p.getInt("mode", MODE_SYSTEM);
+        resolveDark(context);
+        apply();
+    }
+
+    /** 按当前模式（或系统 uiMode）决定 dark，并落盘。 */
+    public static void setMode(Context context, int newMode) {
+        mode = newMode;
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putInt("mode", mode).apply();
+        resolveDark(context);
         apply();
     }
 
     public static void toggle(Context context) {
-        dark = !dark;
-        context.getSharedPreferences("cpustress-ui", Context.MODE_PRIVATE)
-                .edit().putBoolean("dark", dark).apply();
-        apply();
+        setMode(context, dark ? MODE_LIGHT : MODE_DARK);
+    }
+
+    public static boolean followsSystem() {
+        return mode == MODE_SYSTEM;
+    }
+
+    private static void resolveDark(Context context) {
+        if (mode == MODE_SYSTEM) {
+            final int uiMode = context.getResources().getConfiguration().uiMode
+                    & Configuration.UI_MODE_NIGHT_MASK;
+            dark = uiMode == Configuration.UI_MODE_NIGHT_YES;
+        } else {
+            dark = mode == MODE_DARK;
+        }
     }
 
     public static void apply() {

@@ -202,11 +202,15 @@ adb shell am start -n com.cpustress/.MainActivity --ez light true
 - **游戏模式**：`GameManager.getGameMode()` 只读展示（标准/性能/省电/不支持）。Android 没有给
   第三方应用开启系统游戏模式的公开权限（`MANAGE_GAME_MODE` 是系统权限），所以只能读；
   想要系统接管，把本应用加进小米「游戏加速」/其他厂商的游戏空间即可。
-- **设置页**（右上角齿轮，图标取自 Lucide `settings`，ISC License）：主题（深色/浅色，
-  切完仍停在设置页）、屏幕常亮、持续性能模式、
-  **root 读取 GPU 状态**（默认开）。有 su 的机器会用 `timeout 3 su -c 'cat /sys/class/kgsl/...'`
-  读真实 GPU 占用（timeout 防止权限弹窗卡住采样线程），没有 su 就自动退化为帧率曲线；
-  设置页「关于」里会显示当前 GPU 数据源是 kgsl 直读 / root / 不可读。
+- **设置页**（仅首页右上角齿轮，图标取自 Lucide `settings`，ISC License）：
+  - 外观：**跟随系统**开关（默认开，跟随系统深/浅色）；关掉后才能手动选深色/浅色
+  - 测试：屏幕常亮、持续性能模式
+  - **root 读取 GPU 状态**：默认关，且启动时先做 root 环境检测——没有 su 时开关置灰点不动，
+    旁边有「root 环境检测」区块显示状态并提供「检测」按钮重新探测
+  - 关于：版本、当前 GPU 数据源（kgsl 直读 / root / 不可读）
+- **root 读取的实现**：直读失败且开关打开、且存在 su 时，用
+  `timeout 3 su -c 'cat /sys/class/kgsl/...'` 读取（timeout 防止权限弹窗卡住采样线程），
+  读到了 GPU 曲线就画真实占用率（0–100%），否则退化为帧率曲线。
 
 原生层是可扩展的压测框架，UI 只做最小闭环（选线程数/模式 → 开始 → 实时读数）。
 

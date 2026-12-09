@@ -9,7 +9,7 @@ public final class AppSettings {
 
     public static boolean keepScreenOn = true;
     public static boolean sustainedPerf = true;
-    public static boolean rootGpu = true;
+    public static boolean rootGpu = false;  // 默认关：检测到 root 才允许打开
 
     private AppSettings() {
     }

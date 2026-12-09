@@ -78,6 +78,11 @@ public class MainActivity extends Activity {
     private FlatButton backButton;
     private TextView testTitleView;
     private TextView settingsGpuSource;
+    private ToggleSwitch rootToggle;
+    private TextView rootStatusView;
+    private FlatButton rootCheckButton;
+    private boolean rootDetected = false;
+    private boolean rootChecking = false;
 
     // 测试页控件
     private CpuChartView chart;
@@ -429,10 +434,6 @@ public class MainActivity extends Activity {
 
         testTitleView = Ui.text(this, TEST_TITLES[0], 16f, Theme.text, false);
         bar.addView(testTitleView, Ui.margins(Ui.lpWeight(1f), this, 12, 0, 8, 0));
-
-        GearButton settingsButton = new GearButton(this);
-        settingsButton.setOnClickListener(v -> showSettings());
-        bar.addView(settingsButton);
         content.addView(bar);
 
         content.addView(buildChartCard(), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
@@ -475,39 +476,56 @@ public class MainActivity extends Activity {
                 Ui.margins(Ui.lpWeight(1f), this, 12, 0, 0, 0));
         content.addView(bar);
 
-        // 外观：主题切换搬到这里
+        // 外观：跟随系统（默认开）+ 手动深色/浅色
         LinearLayout look = Ui.card(this);
         look.addView(Ui.label(this, "外观"));
+        look.addView(switchRow("跟随系统", "浅色 / 深色跟随系统设置（默认开启）",
+                Theme.followsSystem(), (view, checked) -> {
+                    pendingSettings = true;
+                    if (checked) {
+                        Theme.setMode(this, Theme.MODE_SYSTEM);
+                    } else {
+                        Theme.setMode(this, Theme.dark ? Theme.MODE_DARK : Theme.MODE_LIGHT);
+                    }
+                    recreate();
+                }), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+
+        final boolean manual = !Theme.followsSystem();
         LinearLayout themeRow = Ui.row(this);
-        themeRow.addView(Ui.text(this, "主题", 14f, Theme.text, false), Ui.lpWeight(1f));
+        themeRow.addView(Ui.text(this, "主题", 14f, manual ? Theme.text : Theme.textDim, false),
+                Ui.lpWeight(1f));
 
         FlatButton dark = new FlatButton(this, "深色");
         dark.setTextSizeCompat(13f);
-        dark.setColors(Theme.dark ? Theme.accent : Theme.track,
-                Theme.dark ? 0 : Theme.cardStroke, Theme.dark ? Theme.background : Theme.text);
+        dark.setColors(Theme.dark && manual ? Theme.accent : Theme.track,
+                Theme.dark && manual ? 0 : Theme.cardStroke,
+                Theme.dark && manual ? Theme.background : Theme.text);
+        dark.setEnabled(manual);
         dark.setOnClickListener(v -> {
-            if (!Theme.dark) {
-                pendingSettings = true;
-                Theme.toggle(this);
-                recreate();
-            }
+            pendingSettings = true;
+            Theme.setMode(this, Theme.MODE_DARK);
+            recreate();
         });
         FlatButton light = new FlatButton(this, "浅色");
         light.setTextSizeCompat(13f);
-        light.setColors(!Theme.dark ? Theme.accent : Theme.track,
-                !Theme.dark ? 0 : Theme.cardStroke, !Theme.dark ? Theme.background : Theme.text);
+        light.setColors(!Theme.dark && manual ? Theme.accent : Theme.track,
+                !Theme.dark && manual ? 0 : Theme.cardStroke,
+                !Theme.dark && manual ? Theme.background : Theme.text);
+        light.setEnabled(manual);
         light.setOnClickListener(v -> {
-            if (Theme.dark) {
-                pendingSettings = true;
-                Theme.toggle(this);
-                recreate();
-            }
+            pendingSettings = true;
+            Theme.setMode(this, Theme.MODE_LIGHT);
+            recreate();
         });
         themeRow.addView(dark, Ui.margins(Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 0, 8, 0));
         themeRow.addView(light);
         look.addView(themeRow, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 14, 0, 0));
+        look.addView(Ui.text(this, manual ? "" : "跟随系统时，手动切换不可用",
+                10.5f, Theme.textDim, false), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 8, 0, 0));
         content.addView(look, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
 
@@ -525,17 +543,10 @@ public class MainActivity extends Activity {
                         AppSettings.setSustainedPerf(this, checked)),
                 Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 14, 0, 0));
-        test.addView(switchRow("root 读取 GPU 状态",
-                        "有 su 时用 root 读 /sys/class/kgsl 的 GPU 占用；无 root 自动改用帧率曲线",
-                        AppSettings.rootGpu, (view, checked) -> {
-                            AppSettings.setRootGpu(this, checked);
-                            try {
-                                NativeBridge.setGpuRootEnabled(checked);
-                            } catch (Throwable ignored) {
-                                // 库未加载时忽略
-                            }
-                        }), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+        test.addView(buildRootRow(), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 14, 0, 0));
+        test.addView(buildRootDetectBlock(), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
         content.addView(test, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
 
@@ -561,7 +572,113 @@ public class MainActivity extends Activity {
         scroll.addView(content, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         scroll.setVisibility(View.GONE);
+        detectRootAsync();
         return scroll;
+    }
+
+    /** root 读取开关：未检测到 root 时禁用（点不动），默认关。 */
+    private View buildRootRow() {
+        LinearLayout row = Ui.row(this);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(Ui.text(this, "root 读取 GPU 状态", 14f, Theme.text, false));
+        TextView sub = Ui.text(this,
+                "有 su 时用 root 读 /sys/class/kgsl 的 GPU 占用；无 root 自动改用帧率曲线",
+                10.5f, Theme.textDim, false);
+        sub.setLineSpacing(Ui.dp(this, 2), 1f);
+        texts.addView(sub, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 3, 0, 0));
+        row.addView(texts, Ui.lpWeight(1f));
+
+        rootToggle = new ToggleSwitch(this);
+        rootToggle.setChecked(AppSettings.rootGpu && rootDetected, false);
+        rootToggle.setEnabled(rootDetected);
+        rootToggle.setOnCheckedChangeListener((view, checked) -> {
+            if (!rootDetected) {
+                view.setChecked(false, false);
+                return;
+            }
+            AppSettings.setRootGpu(this, checked);
+            try {
+                NativeBridge.setGpuRootEnabled(checked);
+            } catch (Throwable ignored) {
+                // 库未加载时忽略
+            }
+        });
+        row.addView(rootToggle, Ui.margins(Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 12, 0, 0, 0));
+        return row;
+    }
+
+    /** root 环境检测块：状态文字 + 「检测」按钮。 */
+    private View buildRootDetectBlock() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
+        box.setBackground(Ui.rounded(Theme.panel, Theme.cardStroke, Ui.dp(this, 1),
+                Ui.dp(this, 10)));
+
+        rootStatusView = Ui.text(this, "root 环境检测：检测中…", 11.5f, Theme.textDim, true);
+        box.addView(rootStatusView, Ui.lpWeight(1f));
+
+        rootCheckButton = new FlatButton(this, "检测");
+        rootCheckButton.setTextSizeCompat(12f);
+        rootCheckButton.setColors(Theme.track, Theme.cardStroke, Theme.text);
+        rootCheckButton.setPaddingDp(12);
+        rootCheckButton.setOnClickListener(v -> detectRootAsync());
+        box.addView(rootCheckButton, Ui.margins(Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 10, 0, 0, 0));
+        return box;
+    }
+
+    /** 后台跑一次 su 检测，回来后更新开关可用性与状态文字。 */
+    private void detectRootAsync() {
+        if (rootChecking) {
+            return;
+        }
+        rootChecking = true;
+        if (rootStatusView != null) {
+            rootStatusView.setTextColor(Theme.textDim);
+            rootStatusView.setText("root 环境检测：检测中…");
+        }
+        if (rootCheckButton != null) {
+            rootCheckButton.setEnabled(false);
+        }
+        new Thread(() -> {
+            boolean available = false;
+            try {
+                available = NativeBridge.rootAvailable();
+            } catch (Throwable ignored) {
+                // 库未加载
+            }
+            final boolean result = available;
+            handler.post(() -> {
+                rootChecking = false;
+                rootDetected = result;
+                if (rootStatusView != null) {
+                    rootStatusView.setTextColor(result ? Theme.good : Theme.textDim);
+                    rootStatusView.setText(result
+                            ? "root 环境检测：已检测到 su，可开启 root 读取"
+                            : "root 环境检测：未检测到 su，该功能不可用");
+                }
+                if (rootCheckButton != null) {
+                    rootCheckButton.setEnabled(true);
+                }
+                if (rootToggle != null) {
+                    rootToggle.setEnabled(result);
+                    if (!result) {
+                        rootToggle.setChecked(false, false);
+                        AppSettings.setRootGpu(this, false);
+                        try {
+                            NativeBridge.setGpuRootEnabled(false);
+                        } catch (Throwable ignored) {
+                            // 库未加载
+                        }
+                    }
+                }
+            });
+        }).start();
     }
 
     private View switchRow(String title, String subtitle, boolean checked,

@@ -41,6 +41,9 @@ struct GpuSnapshot {
 // 是否允许在有 su 的机器上用 root 读 kgsl（默认开）。
 void SetGpuRootEnabled(bool enabled);
 
+// 是否存在 su（root 环境）。结果缓存，避免反复 fork。
+bool IsRootAvailable();
+
 class GpuEngine {
  public:
   static GpuEngine& Instance();

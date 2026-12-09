@@ -65,4 +65,7 @@ public final class NativeBridge {
 
     /** 是否允许用 root（su）读取 /sys/class/kgsl 的 GPU 占用，设置页可关。 */
     public static native void setGpuRootEnabled(boolean enabled);
+
+    /** 设备上是否存在 su（root 环境检测，结果在原生层缓存）。 */
+    public static native boolean rootAvailable();
 }
