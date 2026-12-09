@@ -36,6 +36,10 @@ public class CpuChartView extends View {
     private int expectedCores = 8;
     private int[] palette = Theme.series();
 
+    private String labelText = "CPU 使用率";
+    private String unit = "%";
+    private float maxValue = 100f;
+
     public CpuChartView(Context context) {
         super(context);
         panelPaint.setStyle(Paint.Style.FILL);
@@ -55,6 +59,19 @@ public class CpuChartView extends View {
 
     public void setGridMode(boolean value) {
         gridMode = value;
+        invalidate();
+    }
+
+    /** 左下角标注文字（默认 "CPU 使用率"）。 */
+    public void setLabel(String text) {
+        labelText = text == null ? "" : text;
+        invalidate();
+    }
+
+    /** 单位与满量程（默认 100 / "%"）。帧率曲线可设 600 / " fps"。 */
+    public void setScale(float max, String unitText) {
+        maxValue = max > 0f ? max : 100f;
+        unit = unitText == null ? "" : unitText;
         invalidate();
     }
 
@@ -120,14 +137,14 @@ public class CpuChartView extends View {
         if (n == 0) {
             return;
         }
-        final float yScale = (bottom - top) / 100f;
+        final float yScale = (bottom - top) / maxValue;
 
         path.reset();
         for (int i = 0; i < n; i++) {
             final float[] sample = samples.get(i);
             float sum = 0f;
             for (float v : sample) {
-                sum += clamp(v);
+                sum += clamp(v, maxValue);
             }
             final float value = sample.length > 0 ? sum / sample.length : 0f;
             final float x = right - (n - 1 - i) * xStep;
@@ -153,15 +170,15 @@ public class CpuChartView extends View {
         final float[] latest = samples.get(n - 1);
         float sum = 0f;
         for (float v : latest) {
-            sum += clamp(v);
+            sum += clamp(v, maxValue);
         }
         final float current = latest.length > 0 ? sum / latest.length : 0f;
         valuePaint.setColor(Theme.accent);
-        canvas.drawText(String.format(Locale.US, "%.0f%%", current),
+        canvas.drawText(String.format(Locale.US, "%.0f", current) + unit,
                 right - Ui.dp(getContext(), 4), top + Ui.dp(getContext(), 13), valuePaint);
 
         labelPaint.setColor(Theme.textDim);
-        canvas.drawText("CPU 使用率", left + Ui.dp(getContext(), 2), h - Ui.dp(getContext(), 4),
+        canvas.drawText(labelText, left + Ui.dp(getContext(), 2), h - Ui.dp(getContext(), 4),
                 labelPaint);
     }
 
@@ -196,11 +213,11 @@ public class CpuChartView extends View {
             canvas.drawRoundRect(cell, Ui.dp(getContext(), 8), Ui.dp(getContext(), 8), borderPaint);
 
             final float lastValue = n > 0 && core < samples.get(n - 1).length
-                    ? clamp(samples.get(n - 1)[core]) : 0f;
+                    ? clamp(samples.get(n - 1)[core], maxValue) : 0f;
 
             // 标题行：左边 "CPU n"，右边百分比；太窄时百分比另起一行，避免叠字
             final String label = "CPU " + core;
-            final String percent = String.format(Locale.US, "%.0f%%", lastValue);
+            final String percent = String.format(Locale.US, "%.0f", lastValue) + unit;
             final float labelWidth = labelPaint.measureText(label);
             final float percentWidth = valuePaint.measureText(percent);
             final boolean stacked = labelWidth + percentWidth + Ui.dp(getContext(), 12) > cellW;
@@ -238,12 +255,12 @@ public class CpuChartView extends View {
                 continue;
             }
             final float xStep = (plotRight - plotLeft) / (float) (CAPACITY - 1);
-            final float yScale = (plotBottom - plotTop) / 100f;
+            final float yScale = (plotBottom - plotTop) / maxValue;
 
             path.reset();
             for (int i = 0; i < n; i++) {
                 final float[] sample = samples.get(i);
-                final float value = core < sample.length ? clamp(sample[core]) : 0f;
+                final float value = core < sample.length ? clamp(sample[core], maxValue) : 0f;
                 final float x = plotRight - (n - 1 - i) * xStep;
                 final float y = plotBottom - value * yScale;
                 if (i == 0) {
@@ -258,9 +275,9 @@ public class CpuChartView extends View {
         }
     }
 
-    private static float clamp(float value) {
+    private static float clamp(float value, float max) {
         if (value < 0f) return 0f;
-        if (value > 100f) return 100f;
+        if (value > max) return max;
         return value;
     }
 }

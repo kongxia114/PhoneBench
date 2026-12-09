@@ -33,7 +33,8 @@ struct GpuSnapshot {
   double elapsedSec = 0.0;
   double fps = 0.0;
   double gflops = 0.0;
-  double score = 0.0;  // MPix/s
+  double score = 0.0;      // MPix/s
+  double utilPercent = -1; // 系统 GPU 占用（kgsl），-1 = 读不到
 };
 
 class GpuEngine {
@@ -73,6 +74,7 @@ class GpuEngine {
   double fps_ = 0.0;
   double gflops_ = 0.0;
   double score_ = 0.0;
+  double util_ = -1.0;  // kgsl GPU 占用；-1 表示读不到
 };
 
 }  // namespace cst

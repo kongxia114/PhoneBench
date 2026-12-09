@@ -191,6 +191,9 @@ adb shell am start -n com.cpustress/.MainActivity --ez light true
 - **GPU 压力（离屏）**：`gpu_engine.cpp` 用 EGL pbuffer + GLES3，固定 1024×1024 FBO 离屏渲染，
   全屏三角形 + 128 次迭代的 ALU 循环，每帧 `glFinish()` 后计时；不依赖窗口尺寸和 vsync。
   指标：fps、估算 GFLOPS、分数（MPix/s）。
+- **GPU 曲线**：优先读 `/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage`（或 `gpubusy` 差分）画真实占用率；
+  读不到时（**本机 HyperOS 一律 Permission denied**，`devfreq`/`/sys/kernel/gpu` 也没有）
+  自动退化为帧率曲线，界面上会注明「GPU 利用率 不可读」。
 - **跑分口径**（自定，不对外可比）：CPU 分 = Gop/s × 1000；GPU 分 = fps × 像素 / 1e6（MPix/s）；
   综合分 = 两者相加。CPU 跑分固定每线程 20 亿 op（约 1.6~2 s），GPU 跑分固定 600 帧（约 1.7 s）。
   实机参考（骁龙 8 Elite，8 线程）：CPU 分数 ≈ 10093、GPU 分数 ≈ 378、综合 ≈ 9265。

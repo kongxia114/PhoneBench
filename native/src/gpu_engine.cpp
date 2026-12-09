@@ -3,8 +3,10 @@
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "stress_engine.h"
@@ -39,8 +41,75 @@ void main() {
 }
 )";
 
-GLuint Compile(GLenum type, const char* src, std::string* error) {
-  GLuint shader = glCreateShader(type);
+// ---------------------------------------------------------------- GPU 占用（kgsl）
+
+bool ReadSmallFile(const char* path, std::string* out) {
+  std::FILE* f = std::fopen(path, "rb");
+  if (f == nullptr) return false;
+  char buf[128];
+  const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+  std::fclose(f);
+  if (n == 0) return false;
+  buf[n] = '\0';
+  *out = buf;
+  return true;
+}
+
+// 从 /sys/class/kgsl/kgsl-3d0 读系统 GPU 占用百分比。
+//   优先 gpu_busy_percentage；否则用 gpubusy（"busy total" 计数）差分。
+// 读不到（SELinux 拒绝）返回 -1，UI 会退化为显示帧率曲线。
+double ReadKgslBusyPercent() {
+  static bool probed = false;
+  static int mode = 0;  // 1 = percentage, 2 = gpubusy, -1 = 不可用
+  static unsigned long long prevBusy = 0;
+  static unsigned long long prevTotal = 0;
+
+  if (!probed) {
+    probed = true;
+    std::string text;
+    if (ReadSmallFile("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage", &text)) {
+      mode = 1;
+    } else if (ReadSmallFile("/sys/class/kgsl/kgsl-3d0/gpubusy", &text)) {
+      mode = 2;
+    } else {
+      mode = -1;
+    }
+  }
+  if (mode == -1) return -1.0;
+
+  std::string text;
+  if (mode == 1) {
+    if (!ReadSmallFile("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage", &text)) {
+      mode = -1;
+      return -1.0;
+    }
+    return std::min(100.0, std::max(0.0, std::atof(text.c_str())));
+  }
+
+  if (!ReadSmallFile("/sys/class/kgsl/kgsl-3d0/gpubusy", &text)) {
+    mode = -1;
+    return -1.0;
+  }
+  unsigned long long busy = 0;
+  unsigned long long total = 0;
+  if (std::sscanf(text.c_str(), "%llu %llu", &busy, &total) != 2) {
+    mode = -1;
+    return -1.0;
+  }
+  if (prevTotal == 0 || total <= prevTotal) {
+    prevBusy = busy;
+    prevTotal = total;
+    return -1.0;
+  }
+  const double dBusy = static_cast<double>(busy - prevBusy);
+  const double dTotal = static_cast<double>(total - prevTotal);
+  prevBusy = busy;
+  prevTotal = total;
+  if (dTotal <= 0.0) return -1.0;
+  return std::min(100.0, std::max(0.0, 100.0 * dBusy / dTotal));
+}
+
+GLuint Compile(GLenum type, const char* src, std::string* error) {  GLuint shader = glCreateShader(type);
   glShaderSource(shader, 1, &src, nullptr);
   glCompileShader(shader);
   GLint ok = 0;
@@ -123,7 +192,9 @@ void GpuEngine::Stop() {
 
 void GpuEngine::Publish(bool running, bool done, long long frames, double elapsed) {
   frames_.store(frames, std::memory_order_relaxed);
+  const double util = ReadKgslBusyPercent();
   std::lock_guard<std::mutex> lock(mutex_);
+  if (util >= 0.0) util_ = util;
   done_ = done;
   const double seconds = elapsed > 0.0 ? elapsed : 0.0;
   const double fps = seconds > 0.0 ? static_cast<double>(frames) / seconds : 0.0;
@@ -319,6 +390,7 @@ GpuSnapshot GpuEngine::TakeSnapshot() const {
   s.fps = fps_;
   s.gflops = gflops_;
   s.score = score_;
+  s.utilPercent = util_;
   return s;
 }
 
@@ -329,10 +401,11 @@ std::string GpuEngine::SnapshotJson() const {
                 "{\"gpu_available\":%s,\"gpu_running\":%s,\"gpu_done\":%s,"
                 "\"gpu_mode\":\"%s\",\"gpu_size\":%d,\"gpu_frames\":%lld,"
                 "\"gpu_elapsed_sec\":%.3f,\"gpu_fps\":%.2f,\"gpu_gflops\":%.2f,"
-                "\"gpu_score\":%.1f}",
+                "\"gpu_score\":%.1f,\"gpu_util\":%.1f,\"gpu_util_available\":%s}",
                 s.available ? "true" : "false", s.running ? "true" : "false",
                 s.done ? "true" : "false", s.mode == kGpuBench ? "bench" : "stress",
-                s.size, s.frames, s.elapsedSec, s.fps, s.gflops, s.score);
+                s.size, s.frames, s.elapsedSec, s.fps, s.gflops, s.score,
+                s.utilPercent, s.utilPercent >= 0.0 ? "true" : "false");
   return std::string(buf);
 }
 

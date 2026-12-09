@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
             "离屏 1024² 着色器满载，看 fps 与估算 GFLOPS",
             "CPU 浮点 + GPU 同时满载，测整机散热与降频",
             "固定工作量，输出 CPU 分数与耗时",
-            "固定 300 帧离屏渲染，输出 GPU 分数",
+            "固定 600 帧离屏渲染，输出 GPU 分数",
             "CPU + GPU 依次跑分，输出综合分"
     };
 
@@ -93,6 +93,7 @@ public class MainActivity extends Activity {
     private TextView tempValue;
     private TextView utilHint;
     private LinearLayout gpuCard;
+    private CpuChartView gpuChart;
     private LinearLayout testCard;
     private TextView gpuFpsValue;
     private TextView gpuFlopsValue;
@@ -286,6 +287,7 @@ public class MainActivity extends Activity {
                 final int index = row * 2 + col;
                 View tile = buildEntryTile(index);
                 LinearLayout.LayoutParams lp = Ui.lpWeight(1f);
+                lp.height = Ui.dp(this, 150);  // 固定高度，保证两列/三行严格对齐
                 if (col == 1) {
                     lp.setMargins(Ui.dp(this, 12), 0, 0, 0);
                 }
@@ -324,7 +326,10 @@ public class MainActivity extends Activity {
         tile.setFocusable(true);
 
         TextView title = Ui.text(this, TEST_TITLES[index], 14.5f, Theme.text, false);
+        title.setMaxLines(2);
         TextView sub = Ui.text(this, TEST_SUBTITLES[index], 10.5f, Theme.textDim, false);
+        sub.setMaxLines(2);
+        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
         sub.setLineSpacing(Ui.dp(this, 2), 1f);
         TextView arrow = Ui.text(this, "›", 18f, Theme.accent, false);
         arrow.setGravity(Gravity.END);
@@ -332,8 +337,12 @@ public class MainActivity extends Activity {
         tile.addView(title);
         tile.addView(sub, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 6, 0, 0));
-        tile.addView(arrow, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 4, 0, 0));
+        // 弹性空白：把箭头压到卡片底部，六个卡片视觉一致
+        View spacer = new View(this);
+        tile.addView(spacer, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        tile.addView(arrow, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         tile.setOnClickListener(v -> {
             if (NativeBridge.isRunningNative() || NativeBridge.gpuIsRunning()) {
                 Toast.makeText(this, "先停止当前测试", Toast.LENGTH_SHORT).show();
@@ -481,6 +490,13 @@ public class MainActivity extends Activity {
         row.addView(statBlock("分数", gpuScoreValue), Ui.lpWeight(1f));
         gpuCard.addView(row, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+
+        // GPU 曲线：能读 kgsl 就画使用率，读不到（HyperOS 常见）就画帧率
+        gpuChart = new CpuChartView(this);
+        gpuChart.setScale(600f, " fps");
+        gpuChart.setLabel("GPU 帧率");
+        gpuCard.addView(gpuChart, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, 130)), this, 0, 12, 0, 0));
         gpuCard.setVisibility(View.GONE);
         return gpuCard;
     }
@@ -858,6 +874,18 @@ public class MainActivity extends Activity {
                 gpuScoreValue.setText(String.format(Locale.US, "%.0f",
                         gpu.optDouble("gpu_score", 0)));
             }
+            if (gpuChart != null) {
+                final boolean hasUtil = gpu.optBoolean("gpu_util_available", false);
+                if (hasUtil) {
+                    gpuChart.setLabel("GPU 使用率");
+                    gpuChart.setScale(100f, "%");
+                    gpuChart.pushSample(new float[]{(float) gpu.optDouble("gpu_util", 0)});
+                } else {
+                    gpuChart.setLabel("GPU 帧率");
+                    gpuChart.setScale(600f, " fps");
+                    gpuChart.pushSample(new float[]{(float) gpu.optDouble("gpu_fps", 0)});
+                }
+            }
             statusView.setText(formatStatus(cpu, gpu));
         } catch (Exception e) {
             if (statusView != null) statusView.setText("状态读取失败：" + e.getMessage());
@@ -906,6 +934,12 @@ public class MainActivity extends Activity {
                     .append("   估算 ").append(String.format(Locale.US, "%.1f GFLOPS",
                             gpu.optDouble("gpu_gflops", 0)))
                     .append("   ").append(gpu.optLong("gpu_frames", 0)).append(" 帧").append('\n');
+            if (gpu.optBoolean("gpu_util_available", false)) {
+                sb.append(String.format(Locale.US, "GPU 利用率 %.1f%%（kgsl）%n",
+                        gpu.optDouble("gpu_util", 0)));
+            } else {
+                sb.append("GPU 利用率 不可读（HyperOS 拒绝 /sys/class/kgsl）\n");
+            }
             sb.append("GPU 分数 ").append(String.format(Locale.US, "%.0f",
                     gpu.optDouble("gpu_score", 0))).append('\n');
         }
