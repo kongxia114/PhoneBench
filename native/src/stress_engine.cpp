@@ -413,29 +413,54 @@ void StressEngine::PiWorker() {
 
   std::atomic<long long>& counter = ops_[0];
   long long totalDigits = 0;
-  // 自动阶梯：SuperPI 常用的几档（按位数递增）
-  const int ladder[] = {16000, 32000, 65000, 130000};
+
+  // SuperPI 风格：每档跑若干「回次」（重复计算用于稳定性验证），只输出耗时，不输出数字
+  struct Ladder {
+    int digits;
+    int rounds;
+  };
+  const Ladder ladder[] = {
+      {16000, 5},
+      {32000, 5},
+      {65000, 3},
+      {130000, 2},
+  };
   const int ladderCount = static_cast<int>(sizeof(ladder) / sizeof(ladder[0]));
+
+  auto runRounds = [&](int digits, int rounds) {
+    if (stop_.load(std::memory_order_relaxed)) return;
+    LogLine("%.1f 万位 计算开始（%d 回次）", digits / 10000.0, rounds);
+    double total = 0.0;
+    double best = 1e18;
+    int done = 0;
+    for (int r = 1; r <= rounds; ++r) {
+      if (stop_.load(std::memory_order_relaxed)) break;
+      const PiResult res = ComputePi(digits, &stop_);
+      if (res.aborted) break;
+      ++done;
+      total += res.seconds;
+      if (res.seconds < best) best = res.seconds;
+      totalDigits += digits;
+      counter.store(totalDigits, std::memory_order_relaxed);
+      LogLine("  %2d/%d 回次完成：%6.2f s（%.2f 万位/秒）%s", r, rounds, res.seconds,
+              res.seconds > 0 ? (digits / res.seconds / 10000.0) : 0.0,
+              res.ok ? "" : "  [结果校验失败]");
+    }
+    if (done > 0) {
+      LogLine("%.1f 万位 完成：总 %.2f s，最快 %.2f s，平均 %.2f s（%d 回次）",
+              digits / 10000.0, total, best, total / done, done);
+    }
+  };
 
   while (!stop_.load(std::memory_order_relaxed)) {
     const int fixed = GetPiDigits();
     if (fixed > 0) {
-      const PiResult r = ComputePi(fixed, &stop_);
-      if (r.aborted) break;
-      totalDigits += fixed;
-      counter.store(totalDigits, std::memory_order_relaxed);
-      LogLine("π %d 位：%.2f s（%.2f 万位/秒）前缀 %s", fixed, r.seconds,
-              r.seconds > 0 ? (fixed / r.seconds / 10000.0) : 0.0, r.prefix.c_str());
+      const int rounds = fixed <= 32000 ? 5 : (fixed <= 65000 ? 3 : 2);
+      runRounds(fixed, rounds);
       continue;
     }
     for (int i = 0; i < ladderCount && !stop_.load(std::memory_order_relaxed); ++i) {
-      const int size = ladder[i];
-      const PiResult r = ComputePi(size, &stop_);
-      if (r.aborted) break;
-      totalDigits += size;
-      counter.store(totalDigits, std::memory_order_relaxed);
-      LogLine("π %.1f 万位：%.2f s（%.2f 万位/秒）前缀 %s", size / 10000.0, r.seconds,
-              r.seconds > 0 ? (size / r.seconds / 10000.0) : 0.0, r.prefix.c_str());
+      runRounds(ladder[i].digits, ladder[i].rounds);
     }
   }
 }
