@@ -61,17 +61,19 @@ public class MainActivity extends Activity {
     };
 
     private static final String[] MODE_NAMES = {
-            "整数吞吐 (ALU)", "浮点 FMA (FPU)", "内存带宽 (MEM)", "国际象棋 (N 皇后)", "圆周率 π 计算"
+            "整数吞吐 (ALU)", "浮点 FMA (FPU)", "内存带宽 (MEM)", "国际象棋 (N 皇后)", "圆周率 π 单线程", "圆周率 π 多线程"
     };
-    private static final String[] MODE_SHORT = {"整数", "浮点", "内存带宽", "国际象棋", "π 计算"};
+    private static final String[] MODE_SHORT = {"整数", "浮点", "内存带宽", "国际象棋", "π 单线程", "π 多线程"};
 
     // 圆周率位数选项（0 = 自动阶梯）
     private static final String[] PI_DIGIT_NAMES = {
             "自动阶梯 1.6 → 13 万位", "1.6 万位", "3.2 万位", "6.5 万位", "13 万位", "26 万位"
     };
     private static final int[] PI_DIGITS = {0, 16000, 32000, 65000, 130000, 260000};
-    private static final int PI_MODE_INDEX = 4;   // 选择器里的位置
-    private static final int PI_MODE_NATIVE = 5;  // 原生 StressMode.kModePi
+    private static final int PI_MODE_INDEX = 4;        // 单线程 π 在选择器里的位置
+    private static final int PI_MULTI_MODE_INDEX = 5;  // 多线程 π
+    private static final int PI_MODE_NATIVE = 5;       // 原生 StressMode.kModePi
+    private static final int PI_MULTI_MODE_NATIVE = 6; // 原生 StressMode.kModePiMulti
 
     private static final int GPU_STRESS = 0;
     private static final int GPU_BENCH = 1;
@@ -786,11 +788,12 @@ public class MainActivity extends Activity {
         if (piDigitsSelector == null || modeSelector == null) {
             return;
         }
-        final boolean pi = modeSelector.getSelectedIndex() == PI_MODE_INDEX;
+        final int idx = modeSelector.getSelectedIndex();
+        final boolean pi = idx == PI_MODE_INDEX || idx == PI_MULTI_MODE_INDEX;
         piDigitsSelector.setVisibility(pi ? View.VISIBLE : View.GONE);
-        // 圆周率是单线程串行计算，线程数对它无意义
+        // 单线程 π 固定 1 线程，隐藏；多线程 π 和其它模式显示线程数
         if (threadStepper != null) {
-            threadStepper.setVisibility(pi ? View.GONE : View.VISIBLE);
+            threadStepper.setVisibility(idx == PI_MODE_INDEX ? View.GONE : View.VISIBLE);
         }
     }
 
@@ -901,13 +904,16 @@ public class MainActivity extends Activity {
         try {
             switch (testType) {
                 case TEST_CPU_STRESS: {
-                    final boolean pi = cpuMode == PI_MODE_INDEX;
-                    if (pi) {
+                    if (cpuMode == PI_MODE_INDEX || cpuMode == PI_MULTI_MODE_INDEX) {
                         final int idx = piDigitsSelector != null
                                 ? piDigitsSelector.getSelectedIndex() : 0;
                         final int digits = PI_DIGITS[Math.max(0, Math.min(PI_DIGITS.length - 1, idx))];
                         NativeBridge.setPiDigits(digits);
-                        NativeBridge.startNative(1, PI_MODE_NATIVE);
+                        if (cpuMode == PI_MODE_INDEX) {
+                            NativeBridge.startNative(1, PI_MODE_NATIVE);
+                        } else {
+                            NativeBridge.startNative(threads, PI_MULTI_MODE_NATIVE);
+                        }
                     } else {
                         NativeBridge.startNative(threads, cpuMode);
                     }
@@ -1232,8 +1238,8 @@ public class MainActivity extends Activity {
             if ("chess".equals(mode)) {
                 sb.append("节点/秒  ").append(opsText(cpu.optDouble("total_ops_per_sec", 0)))
                         .append("   解数 ").append(formatCount(cpu.optLong("solutions", 0))).append('\n');
-            } else if ("pi".equals(mode)) {
-                sb.append(String.format(Locale.US, "计算速度 %.2f 万位/秒（单线程，Machin 公式）%n",
+            } else if ("pi".equals(mode) || "pi_multi".equals(mode)) {
+                sb.append(String.format(Locale.US, "计算速度 %.2f 万位/秒（Machin 公式，多线程合计）%n",
                         cpu.optDouble("total_ops_per_sec", 0) / 10000.0));
             } else {
                 sb.append("CPU 吞吐 ").append(opsText(cpu.optDouble("total_ops_per_sec", 0))).append('\n');
@@ -1364,6 +1370,7 @@ public class MainActivity extends Activity {
         if ("memory".equals(mode)) return MODE_SHORT[2];
         if ("chess".equals(mode)) return MODE_SHORT[3];
         if ("pi".equals(mode)) return MODE_SHORT[4];
+        if ("pi_multi".equals(mode)) return MODE_SHORT[5];
         if ("bench".equals(mode)) return "跑分";
         return MODE_SHORT[0];
     }

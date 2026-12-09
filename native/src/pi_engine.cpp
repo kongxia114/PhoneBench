@@ -138,6 +138,13 @@ PiResult ComputePi(int digits, const std::atomic<bool>* stop) {
   result.seconds = std::chrono::duration<double>(end - start).count();
   result.prefix = out.substr(0, std::min<size_t>(out.size(), 20));
   result.ok = out.size() > 2 && out.rfind("3.14", 0) == 0;
+
+  unsigned long long hash = 1469598103934665603ULL;
+  for (unsigned char ch : out) {
+    hash ^= ch;
+    hash *= 1099511628211ULL;
+  }
+  result.hash = hash;
   return result;
 }
 

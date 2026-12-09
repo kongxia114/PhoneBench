@@ -14,7 +14,8 @@ struct PiResult {
   bool aborted = false;
   int digits = 0;
   double seconds = 0.0;
-  std::string prefix;  // 前 20 位，用于自检（3.14159265358979323846…）
+  std::string prefix;          // 前 20 位，用于自检
+  unsigned long long hash = 0; // 全串 FNV-1a，用于跨线程比对结果一致性
 };
 
 // 计算 digits 位十进制圆周率；stop 非空时每若干项检查一次中断。

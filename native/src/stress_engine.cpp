@@ -187,6 +187,7 @@ const char* ModeKey(StressMode mode) {
     case kModeChess: return "chess";
     case kModeCpuBench: return "bench";
     case kModePi: return "pi";
+    case kModePiMulti: return "pi_multi";
     default: return "integer";
   }
 }
@@ -198,6 +199,7 @@ const char* ModeLabel(StressMode mode) {
     case kModeChess: return "国际象棋 N 皇后";
     case kModeCpuBench: return "CPU 跑分";
     case kModePi: return "圆周率 π 计算";
+    case kModePiMulti: return "圆周率 π 多线程";
     default: return "整数";
   }
 }
@@ -241,7 +243,7 @@ bool StressEngine::Start(int threadCount, StressMode mode, std::string* error) {
   workers_.clear();
 
   int threads = ClampThreads(threadCount);
-  if (mode == kModePi) threads = 1;  // 圆周率是串行大数计算，固定单线程
+  if (mode == kModePi) threads = 1;  // 单线程版固定 1 线程（SuperPI 语义）
   ops_.reset(new std::atomic<long long>[static_cast<size_t>(threads)]);
   for (int i = 0; i < threads; ++i) {
     ops_[static_cast<size_t>(i)].store(0, std::memory_order_relaxed);
@@ -274,6 +276,8 @@ bool StressEngine::Start(int threadCount, StressMode mode, std::string* error) {
       workers_.emplace_back(&StressEngine::ChessWorker, this, i, threads);
     } else if (mode == kModePi) {
       workers_.emplace_back(&StressEngine::PiWorker, this);
+    } else if (mode == kModePiMulti) {
+      workers_.emplace_back(&StressEngine::PiMultiWorker, this);
     } else {
       workers_.emplace_back(&StressEngine::WorkerMain, this, i, static_cast<int>(mode), 0);
     }
@@ -413,23 +417,13 @@ void StressEngine::PiWorker() {
 
   std::atomic<long long>& counter = ops_[0];
   long long totalDigits = 0;
-
-  // SuperPI 风格：每档跑若干「回次」（重复计算用于稳定性验证），只输出耗时，不输出数字
-  struct Ladder {
-    int digits;
-    int rounds;
-  };
-  const Ladder ladder[] = {
-      {16000, 5},
-      {32000, 5},
-      {65000, 3},
-      {130000, 2},
-  };
+  struct Ladder { int digits; int rounds; };
+  const Ladder ladder[] = {{16000, 5}, {32000, 5}, {65000, 3}, {130000, 2}};
   const int ladderCount = static_cast<int>(sizeof(ladder) / sizeof(ladder[0]));
 
   auto runRounds = [&](int digits, int rounds) {
     if (stop_.load(std::memory_order_relaxed)) return;
-    LogLine("%.1f 万位 计算开始（%d 回次）", digits / 10000.0, rounds);
+    LogLine("%.1f 万位 计算开始（%d 回次，单线程）", digits / 10000.0, rounds);
     double total = 0.0;
     double best = 1e18;
     int done = 0;
@@ -449,6 +443,86 @@ void StressEngine::PiWorker() {
     if (done > 0) {
       LogLine("%.1f 万位 完成：总 %.2f s，最快 %.2f s，平均 %.2f s（%d 回次）",
               digits / 10000.0, total, best, total / done, done);
+    }
+  };
+
+  while (!stop_.load(std::memory_order_relaxed)) {
+    const int fixed = GetPiDigits();
+    if (fixed > 0) {
+      const int rounds = fixed <= 32000 ? 5 : (fixed <= 65000 ? 3 : 2);
+      runRounds(fixed, rounds);
+      continue;
+    }
+    for (int i = 0; i < ladderCount && !stop_.load(std::memory_order_relaxed); ++i) {
+      runRounds(ladder[i].digits, ladder[i].rounds);
+    }
+  }
+}
+
+void StressEngine::PiMultiWorker() {
+  ready_.fetch_add(1, std::memory_order_release);
+  while (!go_.load(std::memory_order_acquire)) {
+    if (stop_.load(std::memory_order_relaxed)) return;
+    std::this_thread::yield();
+  }
+
+  const int threads = threadCount_ > 0 ? threadCount_ : 1;
+  std::atomic<long long>& counter = ops_[0];
+  long long totalDigits = 0;
+  struct Ladder { int digits; int rounds; };
+  const Ladder ladder[] = {{16000, 5}, {32000, 5}, {65000, 3}, {130000, 1}};
+  const int ladderCount = static_cast<int>(sizeof(ladder) / sizeof(ladder[0]));
+
+  auto runRounds = [&](int digits, int rounds) {
+    if (stop_.load(std::memory_order_relaxed)) return;
+    LogLine("%.1f 万位 计算开始（%d 回次 × %d 线程）", digits / 10000.0, rounds, threads);
+    double wallTotal = 0.0;
+    int done = 0;
+    for (int r = 1; r <= rounds; ++r) {
+      if (stop_.load(std::memory_order_relaxed)) break;
+      std::vector<double> times(static_cast<size_t>(threads), 0.0);
+      std::vector<unsigned long long> hashes(static_cast<size_t>(threads), 0);
+      std::vector<char> okFlags(static_cast<size_t>(threads), 0);
+      const auto wallStart = std::chrono::steady_clock::now();
+      std::vector<std::thread> pool;
+      pool.reserve(static_cast<size_t>(threads));
+      for (int t = 0; t < threads; ++t) {
+        pool.emplace_back([&, t]() {
+          const PiResult res = ComputePi(digits, &stop_);
+          times[static_cast<size_t>(t)] = res.aborted ? 0.0 : res.seconds;
+          hashes[static_cast<size_t>(t)] = res.hash;
+          okFlags[static_cast<size_t>(t)] = res.ok ? 1 : 0;
+        });
+      }
+      for (auto& th : pool) th.join();
+      if (stop_.load(std::memory_order_relaxed)) break;
+      const double wall = std::chrono::duration<double>(
+                              std::chrono::steady_clock::now() - wallStart).count();
+      wallTotal += wall;
+      ++done;
+      double fastest = 1e18, slowest = 0.0, sum = 0.0;
+      int counted = 0;
+      bool sameResult = true, allOk = true;
+      for (int t = 0; t < threads; ++t) {
+        const double v = times[static_cast<size_t>(t)];
+        if (v <= 0.0) { allOk = false; continue; }
+        fastest = std::min(fastest, v);
+        slowest = std::max(slowest, v);
+        sum += v;
+        ++counted;
+        if (hashes[static_cast<size_t>(t)] != hashes[0]) sameResult = false;
+        if (okFlags[static_cast<size_t>(t)] == 0) allOk = false;
+      }
+      totalDigits += static_cast<long long>(digits) * counted;
+      counter.store(totalDigits, std::memory_order_relaxed);
+      LogLine("  %2d/%d 回次：墙钟 %6.2f s，单线程 %5.2f~%5.2f s，平均 %5.2f s%s%s", r,
+              rounds, wall, counted > 0 ? fastest : 0.0, slowest,
+              counted > 0 ? sum / counted : 0.0, sameResult ? "，结果一致" : "，结果不一致!",
+              allOk ? "" : "，有线程失败");
+    }
+    if (done > 0) {
+      LogLine("%.1f 万位 完成：总墙钟 %.2f s（%d 回次 × %d 线程）", digits / 10000.0,
+              wallTotal, done, threads);
     }
   };
 
