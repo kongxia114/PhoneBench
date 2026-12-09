@@ -91,6 +91,7 @@ public class MainActivity extends Activity {
     private TextView settingsGpuSource;
     private ToggleSwitch rootToggle;
     private TextView rootStatusView;
+    private android.widget.ProgressBar rootSpinner;
     private FlatButton rootCheckButton;
     private boolean rootDetected = false;
     private ToggleSwitch followSwitch;
@@ -788,6 +789,19 @@ public class MainActivity extends Activity {
         box.setBackground(Ui.rounded(Theme.panel, Theme.cardStroke, Ui.dp(this, 1),
                 Ui.dp(this, 10)));
 
+        rootSpinner = new android.widget.ProgressBar(this, null,
+                android.R.attr.progressBarStyleSmall);
+        rootSpinner.setIndeterminate(true);
+        try {
+            rootSpinner.getIndeterminateDrawable().setTint(Theme.accent);
+        } catch (Throwable ignored) {
+            // 个别 ROM 不支持 tint，保持默认颜色
+        }
+        rootSpinner.setVisibility(View.GONE);
+        final LinearLayout.LayoutParams spinnerLp = Ui.lp(Ui.dp(this, 18), Ui.dp(this, 18));
+        spinnerLp.setMargins(0, 0, Ui.dp(this, 8), 0);
+        box.addView(rootSpinner, spinnerLp);
+
         rootStatusView = Ui.text(this, "root 环境检测：检测中…", 11.5f, Theme.textDim, true);
         box.addView(rootStatusView, Ui.lpWeight(1f));
 
@@ -807,12 +821,16 @@ public class MainActivity extends Activity {
             return;
         }
         rootChecking = true;
+        final long startedAt = android.os.SystemClock.elapsedRealtime();
         if (rootStatusView != null) {
             rootStatusView.setTextColor(Theme.textDim);
             rootStatusView.setText("root 环境检测：检测中…");
         }
         if (rootCheckButton != null) {
             rootCheckButton.setEnabled(false);
+        }
+        if (rootSpinner != null) {
+            rootSpinner.setVisibility(View.VISIBLE);
         }
         new Thread(() -> {
             boolean available = false;
@@ -822,7 +840,10 @@ public class MainActivity extends Activity {
                 // 库未加载
             }
             final boolean result = available;
-            handler.post(() -> {
+            // 探测通常几十毫秒结束，强制让转圈至少显示 650ms，否则用户看不到任何反馈
+            final long elapsed = android.os.SystemClock.elapsedRealtime() - startedAt;
+            final long remain = Math.max(0L, 650L - elapsed);
+            handler.postDelayed(() -> {
                 rootChecking = false;
                 rootDetected = result;
                 if (rootStatusView != null) {
@@ -830,6 +851,9 @@ public class MainActivity extends Activity {
                     rootStatusView.setText(result
                             ? "root 环境检测：已检测到 su，可开启 root 读取"
                             : "root 环境检测：未检测到 su，该功能不可用");
+                }
+                if (rootSpinner != null) {
+                    rootSpinner.setVisibility(View.GONE);
                 }
                 if (rootCheckButton != null) {
                     rootCheckButton.setEnabled(true);
@@ -846,7 +870,7 @@ public class MainActivity extends Activity {
                         }
                     }
                 }
-            });
+            }, remain);
         }).start();
     }
 
