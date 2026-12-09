@@ -134,6 +134,8 @@ public class MainActivity extends Activity {
     private boolean finished = false;
     /** 主题切换会 recreate()，用它把用户带回设置页而不是首页。 */
     private static boolean pendingSettings = false;
+    /** recreate() 后的首帧不做页面进入动画，避免切主题时"抖一下"。 */
+    private static boolean skipPageAnimation = false;
 
     private final Runnable ticker = new Runnable() {
         @Override
@@ -206,6 +208,8 @@ public class MainActivity extends Activity {
         final Window window = getWindow();
         final View decor = window.getDecorView();
         decor.setBackgroundColor(Theme.background);
+        // 窗口底也刷成主题色，recreate() 切主题时不会先闪一下旧颜色
+        window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Theme.background));
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             final android.view.WindowInsetsController controller = window.getInsetsController();
@@ -298,6 +302,22 @@ public class MainActivity extends Activity {
      */
     private void showPage(View target, boolean forward) {
         if (target == null) {
+            return;
+        }
+        if (skipPageAnimation) {
+            skipPageAnimation = false;
+            final View[] pages = {homeRoot, testRoot, settingsRoot, licensesRoot};
+            for (View page : pages) {
+                if (page != null && page != target) {
+                    page.animate().cancel();
+                    page.setVisibility(View.GONE);
+                    page.setTranslationX(0f);
+                    page.setAlpha(1f);
+                }
+            }
+            target.setVisibility(View.VISIBLE);
+            target.setTranslationX(0f);
+            target.setAlpha(1f);
             return;
         }
         final View current = currentPage();
@@ -617,13 +637,12 @@ public class MainActivity extends Activity {
         look.addView(Ui.label(this, "外观"));
         look.addView(switchRow("跟随系统", "浅色 / 深色跟随系统设置（默认开启）",
                 Theme.followsSystem(), (view, checked) -> {
-                    pendingSettings = true;
                     if (checked) {
                         Theme.setMode(this, Theme.MODE_SYSTEM);
                     } else {
                         Theme.setMode(this, Theme.dark ? Theme.MODE_DARK : Theme.MODE_LIGHT);
                     }
-                    recreate();
+                    rebuildUiForTheme();
                 }), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
 
@@ -639,9 +658,8 @@ public class MainActivity extends Activity {
                 Theme.dark && manual ? Theme.background : Theme.text);
         dark.setEnabled(manual);
         dark.setOnClickListener(v -> {
-            pendingSettings = true;
             Theme.setMode(this, Theme.MODE_DARK);
-            recreate();
+            rebuildUiForTheme();
         });
         FlatButton light = new FlatButton(this, "浅色");
         light.setTextSizeCompat(13f);
@@ -650,9 +668,8 @@ public class MainActivity extends Activity {
                 !Theme.dark && manual ? Theme.background : Theme.text);
         light.setEnabled(manual);
         light.setOnClickListener(v -> {
-            pendingSettings = true;
             Theme.setMode(this, Theme.MODE_LIGHT);
-            recreate();
+            rebuildUiForTheme();
         });
         themeRow.addView(dark, Ui.margins(Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 0, 8, 0));
@@ -827,6 +844,30 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    /**
+     * 切主题时原地重建视图，而不是 recreate() 整个 Activity —— 后者会闪一下、看起来像"抖"。
+     * 重建后回到原来的页面（测试页会恢复当前测试类型），正在跑的测试不受影响。
+     */
+    private void rebuildUiForTheme() {
+        final boolean onLicenses = isVisible(licensesRoot);
+        final boolean onSettings = isVisible(settingsRoot);
+        final boolean onTest = isVisible(testRoot);
+        final int type = testType;
+        skipPageAnimation = true;
+        setContentView(buildRoot());
+        fillDeviceInfo();
+        if (onLicenses) {
+            showLicenses();
+        } else if (onSettings) {
+            showSettings(false);
+        } else if (onTest) {
+            showTest(type);
+        } else {
+            showHome();
+        }
+        refreshStatus();
+    }
+
     /** 关于卡片里的可点击条目（右对齐 ›）。 */
     private View linkRow(String title, Runnable onClick) {
         LinearLayout row = Ui.row(this);
@@ -935,7 +976,9 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- 返回手势
 
     private long lastBackAt = 0;
+    private long lastBackHandledAt = 0;
     private static final long BACK_EXIT_WINDOW_MS = 2000L;
+    private static final long BACK_DEBOUNCE_MS = 280L;
 
     private static boolean isVisible(View view) {
         return view != null && view.getVisibility() == View.VISIBLE;
@@ -943,6 +986,13 @@ public class MainActivity extends Activity {
 
     /** 统一返回：许可 → 设置 → 首页；测试页返回时顺带停测试；首页需滑两下才退出。 */
     private void handleBack() {
+        // Android 13+ 的 OnBackInvokedCallback 与老 onBackPressed 可能同帧各触发一次，
+        // 不去抖会出现"返回动画走到一半就跳走"。
+        final long nowMs = android.os.SystemClock.elapsedRealtime();
+        if (nowMs - lastBackHandledAt < BACK_DEBOUNCE_MS) {
+            return;
+        }
+        lastBackHandledAt = nowMs;
         if (isVisible(licensesRoot)) {
             showSettings(false);
             return;
