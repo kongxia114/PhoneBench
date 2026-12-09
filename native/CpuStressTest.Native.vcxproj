@@ -120,12 +120,14 @@
   <ItemGroup>
     <ClCompile Include="src\stress_engine.cpp" />
     <ClCompile Include="src\gpu_engine.cpp" />
+    <ClCompile Include="src\pi_engine.cpp" />
     <ClCompile Include="src\system_stats.cpp" />
     <ClCompile Include="src\jni_bridge.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\stress_engine.h" />
     <ClInclude Include="src\gpu_engine.h" />
+    <ClInclude Include="src\pi_engine.h" />
     <ClInclude Include="src\system_stats.h" />
   </ItemGroup>
   <ItemGroup>

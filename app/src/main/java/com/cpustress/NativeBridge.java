@@ -68,4 +68,7 @@ public final class NativeBridge {
 
     /** 设备上是否存在 su（root 环境检测，结果在原生层缓存）。 */
     public static native boolean rootAvailable();
+
+    /** 圆周率模式的位数：0 = 自动阶梯（1.6→13 万位），>0 = 固定位数。 */
+    public static native void setPiDigits(int digits);
 }

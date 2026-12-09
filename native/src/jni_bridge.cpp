@@ -4,6 +4,7 @@
 #include <string>
 
 #include "gpu_engine.h"
+#include "pi_engine.h"
 #include "stress_engine.h"
 #include "system_stats.h"
 
@@ -85,6 +86,13 @@ JNIEXPORT jboolean JNICALL Java_com_cpustress_NativeBridge_gpuIsRunning(JNIEnv* 
 JNIEXPORT jstring JNICALL Java_com_cpustress_NativeBridge_gpuSnapshotJson(JNIEnv* env,
                                                                          jclass /*clazz*/) {
   return ToJavaString(env, cst::GpuEngine::Instance().SnapshotJson());
+}
+
+// 圆周率模式的位数：0 = 自动阶梯，>0 = 固定位数
+JNIEXPORT void JNICALL Java_com_cpustress_NativeBridge_setPiDigits(JNIEnv* /*env*/,
+                                                                  jclass /*clazz*/,
+                                                                  jint digits) {
+  cst::SetPiDigits(static_cast<int>(digits));
 }
 
 // 是否存在 su（用于设置页的 root 环境检测）

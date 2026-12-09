@@ -61,9 +61,17 @@ public class MainActivity extends Activity {
     };
 
     private static final String[] MODE_NAMES = {
-            "整数吞吐 (ALU)", "浮点 FMA (FPU)", "内存带宽 (MEM)", "国际象棋 (N 皇后)"
+            "整数吞吐 (ALU)", "浮点 FMA (FPU)", "内存带宽 (MEM)", "国际象棋 (N 皇后)", "圆周率 π 计算"
     };
-    private static final String[] MODE_SHORT = {"整数", "浮点", "内存带宽", "国际象棋"};
+    private static final String[] MODE_SHORT = {"整数", "浮点", "内存带宽", "国际象棋", "π 计算"};
+
+    // 圆周率位数选项（0 = 自动阶梯）
+    private static final String[] PI_DIGIT_NAMES = {
+            "自动阶梯 1.6 → 13 万位", "1.6 万位", "3.2 万位", "6.5 万位", "13 万位", "26 万位"
+    };
+    private static final int[] PI_DIGITS = {0, 16000, 32000, 65000, 130000, 260000};
+    private static final int PI_MODE_INDEX = 4;   // 选择器里的位置
+    private static final int PI_MODE_NATIVE = 5;  // 原生 StressMode.kModePi
 
     private static final int GPU_STRESS = 0;
     private static final int GPU_BENCH = 1;
@@ -88,6 +96,7 @@ public class MainActivity extends Activity {
     private CpuChartView chart;
     private ToggleSwitch perCoreSwitch;
     private ModeSelector modeSelector;
+    private ModeSelector piDigitsSelector;
     private StepperView threadStepper;
     private FlatButton startButton;
     private FlatButton pauseButton;
@@ -277,6 +286,9 @@ public class MainActivity extends Activity {
         if (threadStepper != null) {
             threadStepper.setVisibility(type == TEST_GPU_STRESS || type == TEST_GPU_BENCH
                     ? View.GONE : View.VISIBLE);
+        }
+        if (modeSelector != null) {
+            updatePiSelectorVisibility();
         }
         refreshStatus();
     }
@@ -770,11 +782,30 @@ public class MainActivity extends Activity {
         return gpuCard;
     }
 
+    private void updatePiSelectorVisibility() {
+        if (piDigitsSelector == null || modeSelector == null) {
+            return;
+        }
+        final boolean pi = modeSelector.getSelectedIndex() == PI_MODE_INDEX;
+        piDigitsSelector.setVisibility(pi ? View.VISIBLE : View.GONE);
+        // 圆周率是单线程串行计算，线程数对它无意义
+        if (threadStepper != null) {
+            threadStepper.setVisibility(pi ? View.GONE : View.VISIBLE);
+        }
+    }
+
     private View buildTestCard() {
         testCard = Ui.card(this);
 
         modeSelector = new ModeSelector(this, "CPU 测试类型", MODE_NAMES);
+        modeSelector.setOnModeChangedListener(index -> updatePiSelectorVisibility());
         testCard.addView(modeSelector, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // 只在"圆周率 π 计算"模式下出现的位数选择
+        piDigitsSelector = new ModeSelector(this, "圆周率位数", PI_DIGIT_NAMES);
+        piDigitsSelector.setVisibility(View.GONE);
+        testCard.addView(piDigitsSelector, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
         View divider = new View(this);
@@ -869,9 +900,19 @@ public class MainActivity extends Activity {
         final int cpuMode = modeSelector != null ? modeSelector.getSelectedIndex() : 0;
         try {
             switch (testType) {
-                case TEST_CPU_STRESS:
-                    NativeBridge.startNative(threads, cpuMode);
+                case TEST_CPU_STRESS: {
+                    final boolean pi = cpuMode == PI_MODE_INDEX;
+                    if (pi) {
+                        final int idx = piDigitsSelector != null
+                                ? piDigitsSelector.getSelectedIndex() : 0;
+                        final int digits = PI_DIGITS[Math.max(0, Math.min(PI_DIGITS.length - 1, idx))];
+                        NativeBridge.setPiDigits(digits);
+                        NativeBridge.startNative(1, PI_MODE_NATIVE);
+                    } else {
+                        NativeBridge.startNative(threads, cpuMode);
+                    }
                     break;
+                }
                 case TEST_GPU_STRESS:
                     NativeBridge.gpuStart(GPU_STRESS);
                     break;
@@ -1191,6 +1232,9 @@ public class MainActivity extends Activity {
             if ("chess".equals(mode)) {
                 sb.append("节点/秒  ").append(opsText(cpu.optDouble("total_ops_per_sec", 0)))
                         .append("   解数 ").append(formatCount(cpu.optLong("solutions", 0))).append('\n');
+            } else if ("pi".equals(mode)) {
+                sb.append(String.format(Locale.US, "计算速度 %.2f 万位/秒（单线程，Machin 公式）%n",
+                        cpu.optDouble("total_ops_per_sec", 0) / 10000.0));
             } else {
                 sb.append("CPU 吞吐 ").append(opsText(cpu.optDouble("total_ops_per_sec", 0))).append('\n');
             }
@@ -1319,6 +1363,7 @@ public class MainActivity extends Activity {
         if ("float".equals(mode)) return MODE_SHORT[1];
         if ("memory".equals(mode)) return MODE_SHORT[2];
         if ("chess".equals(mode)) return MODE_SHORT[3];
+        if ("pi".equals(mode)) return MODE_SHORT[4];
         if ("bench".equals(mode)) return "跑分";
         return MODE_SHORT[0];
     }

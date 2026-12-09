@@ -7,6 +7,8 @@
 #include <cstring>
 #include <deque>
 
+#include "pi_engine.h"
+
 namespace cst {
 namespace {
 
@@ -184,6 +186,7 @@ const char* ModeKey(StressMode mode) {
     case kModeMemory: return "memory";
     case kModeChess: return "chess";
     case kModeCpuBench: return "bench";
+    case kModePi: return "pi";
     default: return "integer";
   }
 }
@@ -194,6 +197,7 @@ const char* ModeLabel(StressMode mode) {
     case kModeMemory: return "内存带宽";
     case kModeChess: return "国际象棋 N 皇后";
     case kModeCpuBench: return "CPU 跑分";
+    case kModePi: return "圆周率 π 计算";
     default: return "整数";
   }
 }
@@ -236,7 +240,8 @@ bool StressEngine::Start(int threadCount, StressMode mode, std::string* error) {
   }
   workers_.clear();
 
-  const int threads = ClampThreads(threadCount);
+  int threads = ClampThreads(threadCount);
+  if (mode == kModePi) threads = 1;  // 圆周率是串行大数计算，固定单线程
   ops_.reset(new std::atomic<long long>[static_cast<size_t>(threads)]);
   for (int i = 0; i < threads; ++i) {
     ops_[static_cast<size_t>(i)].store(0, std::memory_order_relaxed);
@@ -267,6 +272,8 @@ bool StressEngine::Start(int threadCount, StressMode mode, std::string* error) {
   for (int i = 0; i < threads; ++i) {
     if (mode == kModeChess) {
       workers_.emplace_back(&StressEngine::ChessWorker, this, i, threads);
+    } else if (mode == kModePi) {
+      workers_.emplace_back(&StressEngine::PiWorker, this);
     } else {
       workers_.emplace_back(&StressEngine::WorkerMain, this, i, static_cast<int>(mode), 0);
     }
@@ -394,6 +401,42 @@ void StressEngine::ChessWorker(int index, int threads) {
       lastLog = now;
     }
     if (aborted) break;
+  }
+}
+
+void StressEngine::PiWorker() {
+  ready_.fetch_add(1, std::memory_order_release);
+  while (!go_.load(std::memory_order_acquire)) {
+    if (stop_.load(std::memory_order_relaxed)) return;
+    std::this_thread::yield();
+  }
+
+  std::atomic<long long>& counter = ops_[0];
+  long long totalDigits = 0;
+  // 自动阶梯：SuperPI 常用的几档（按位数递增）
+  const int ladder[] = {16000, 32000, 65000, 130000};
+  const int ladderCount = static_cast<int>(sizeof(ladder) / sizeof(ladder[0]));
+
+  while (!stop_.load(std::memory_order_relaxed)) {
+    const int fixed = GetPiDigits();
+    if (fixed > 0) {
+      const PiResult r = ComputePi(fixed, &stop_);
+      if (r.aborted) break;
+      totalDigits += fixed;
+      counter.store(totalDigits, std::memory_order_relaxed);
+      LogLine("π %d 位：%.2f s（%.2f 万位/秒）前缀 %s", fixed, r.seconds,
+              r.seconds > 0 ? (fixed / r.seconds / 10000.0) : 0.0, r.prefix.c_str());
+      continue;
+    }
+    for (int i = 0; i < ladderCount && !stop_.load(std::memory_order_relaxed); ++i) {
+      const int size = ladder[i];
+      const PiResult r = ComputePi(size, &stop_);
+      if (r.aborted) break;
+      totalDigits += size;
+      counter.store(totalDigits, std::memory_order_relaxed);
+      LogLine("π %.1f 万位：%.2f s（%.2f 万位/秒）前缀 %s", size / 10000.0, r.seconds,
+              r.seconds > 0 ? (size / r.seconds / 10000.0) : 0.0, r.prefix.c_str());
+    }
   }
 }
 

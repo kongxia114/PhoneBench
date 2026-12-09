@@ -24,7 +24,8 @@ enum StressMode : int {
   kModeMemory = 2,   // 内存读写带宽
   kModeChess = 3,    // 国际象棋：N 皇后搜索（重负载、可出日志）
   kModeCpuBench = 4, // CPU 跑分：固定工作量，跑完自动结束
-  kModeCount = 5
+  kModePi = 5,       // 圆周率计算（SuperPI 风格，单线程）
+  kModeCount = 6
 };
 
 const char* ModeKey(StressMode mode);    // "integer" / "float" / "memory" / "chess" / "bench"
@@ -66,6 +67,7 @@ class StressEngine {
 
   void WorkerMain(int index, int mode, long long iterationsPerChunk);
   void ChessWorker(int index, int threads);
+  void PiWorker();
 
   mutable std::mutex mutex_;  // 保护线程表与启动/停止
   std::vector<std::thread> workers_;
