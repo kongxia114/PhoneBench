@@ -320,32 +320,42 @@ public class MainActivity extends Activity {
         final float width = getResources().getDisplayMetrics().widthPixels;
         final long duration = (long) (PAGE_ANIM_MS * scale);
 
-        target.animate().cancel();
-        target.setTranslationX(forward ? width * 0.28f : -width * 0.28f);
-        target.setAlpha(0f);
-        target.animate()
-                .translationX(0f)
-                .alpha(1f)
-                .setDuration(duration)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator(2.0f))
-                .start();
-
-        if (current != null) {
-            current.animate().cancel();
-            current.setTranslationX(0f);
-            current.setAlpha(1f);
-            current.animate()
-                    .translationX(forward ? -width * 0.16f : width * 0.16f)
-                    .alpha(0f)
-                    .setDuration(duration)
-                    .setInterpolator(new android.view.animation.AccelerateInterpolator(1.6f))
-                    .withEndAction(() -> {
-                        current.setVisibility(View.GONE);
-                        current.setTranslationX(0f);
-                        current.setAlpha(1f);
-                    })
-                    .start();
+        // 首页刚出现时不做位移，避免启动瞬间"从右边滑进来"
+        if (current == null) {
+            target.animate().cancel();
+            target.setTranslationX(0f);
+            target.setAlpha(1f);
+            return;
         }
+
+        // 两页都保持不透明，避免文字叠影：
+        //   进入 = 新页从右侧推入盖住旧页；返回 = 旧页向右滑走、露出下面一页。
+        target.animate().cancel();
+        target.setAlpha(1f);
+        if (forward) {
+            target.setTranslationX(width * 0.34f);
+            target.animate()
+                    .translationX(0f)
+                    .setDuration(duration)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
+                    .start();
+        } else {
+            target.setTranslationX(0f);
+        }
+
+        current.animate().cancel();
+        current.setTranslationX(0f);
+        current.setAlpha(1f);
+        current.animate()
+                .translationX(forward ? -width * 0.22f : width * 0.30f)
+                .setDuration(duration)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.2f))
+                .withEndAction(() -> {
+                    current.setVisibility(View.GONE);
+                    current.setTranslationX(0f);
+                    current.setAlpha(1f);
+                })
+                .start();
     }
 
     /** 按下时的缩放 + 微透明反馈，抬起/取消时带一点回弹。 */
@@ -463,6 +473,7 @@ public class MainActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.addView(content, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        scroll.setBackgroundColor(Theme.background);  // 不透明底，切换页时不会透出上一页
         return scroll;
     }
 
@@ -577,6 +588,7 @@ public class MainActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.addView(content, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        scroll.setBackgroundColor(Theme.background);  // 不透明底，切换页时不会透出上一页
         scroll.setVisibility(View.GONE);
         return scroll;
     }
@@ -704,6 +716,7 @@ public class MainActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.addView(content, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        scroll.setBackgroundColor(Theme.background);  // 不透明底，切换页时不会透出上一页
         scroll.setVisibility(View.GONE);
         detectRootAsync();
         return scroll;
@@ -914,6 +927,7 @@ public class MainActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.addView(content, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        scroll.setBackgroundColor(Theme.background);  // 不透明底，切换页时不会透出上一页
         scroll.setVisibility(View.GONE);
         return scroll;
     }
