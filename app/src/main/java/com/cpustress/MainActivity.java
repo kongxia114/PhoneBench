@@ -483,7 +483,7 @@ public class MainActivity extends Activity {
         LinearLayout header = Ui.row(this);
         LinearLayout titleBox = new LinearLayout(this);
         titleBox.setOrientation(LinearLayout.VERTICAL);
-        titleBox.addView(Ui.text(this, "CPU / GPU 压力测试", 19f, Theme.text, false));
+        titleBox.addView(Ui.text(this, "手机性能测试", 19f, Theme.text, false));
         titleBox.addView(Ui.text(this, "v" + appVersion() + " · 6 种测试模式", 11f,
                 Theme.textDim, false), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 3, 0, 0));

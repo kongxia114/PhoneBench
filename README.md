@@ -2,9 +2,9 @@
 
 <img src="docs/icon.png" width="104" alt="CPU Stress Test" />
 
-# CPU Stress Test
+# 手机性能测试
 
-**Android 平台的 CPU / GPU 压力测试与跑分工具** — C++ 原生计算内核 + 全自绘界面
+**Android 平台的手机性能测试工具** — CPU / GPU 压力测试、跑分与稳定性验证，C++ 原生计算内核 + 全自绘界面
 
 ![version](https://img.shields.io/badge/version-3.0-3b8fd8)
 ![minSdk](https://img.shields.io/badge/minSdk-29-informational)
