@@ -268,33 +268,130 @@ public class MainActivity extends Activity {
         return root;
     }
 
+    // ---------------------------------------------------------------- 页面切换动画
+
+    private static final long PAGE_ANIM_MS = 240L;
+
+    /** 系统「动画时长」为 0 时直接瞬切（尊重开发者选项里的关闭动画）。 */
+    private float animScale() {
+        try {
+            final float scale = android.animation.ValueAnimator.getDurationScale();
+            return scale <= 0f ? 0f : scale;
+        } catch (Throwable ignored) {
+            return 1f;
+        }
+    }
+
+    private View currentPage() {
+        final View[] pages = {homeRoot, testRoot, settingsRoot, licensesRoot};
+        for (View page : pages) {
+            if (page != null && page.getVisibility() == View.VISIBLE) {
+                return page;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 页面切换：进入时新页从右侧轻推入并淡入、旧页向左退场；返回时方向相反。
+     * 手势返回也走这里，所以滑动返回能看到同样的过渡。
+     */
+    private void showPage(View target, boolean forward) {
+        if (target == null) {
+            return;
+        }
+        final View current = currentPage();
+        if (current == target) {
+            return;
+        }
+        final float scale = animScale();
+        target.setVisibility(View.VISIBLE);
+
+        if (scale <= 0f) {
+            if (current != null) {
+                current.animate().cancel();
+                current.setVisibility(View.GONE);
+                current.setTranslationX(0f);
+                current.setAlpha(1f);
+            }
+            return;
+        }
+
+        final float width = getResources().getDisplayMetrics().widthPixels;
+        final long duration = (long) (PAGE_ANIM_MS * scale);
+
+        target.animate().cancel();
+        target.setTranslationX(forward ? width * 0.28f : -width * 0.28f);
+        target.setAlpha(0f);
+        target.animate()
+                .translationX(0f)
+                .alpha(1f)
+                .setDuration(duration)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(2.0f))
+                .start();
+
+        if (current != null) {
+            current.animate().cancel();
+            current.setTranslationX(0f);
+            current.setAlpha(1f);
+            current.animate()
+                    .translationX(forward ? -width * 0.16f : width * 0.16f)
+                    .alpha(0f)
+                    .setDuration(duration)
+                    .setInterpolator(new android.view.animation.AccelerateInterpolator(1.6f))
+                    .withEndAction(() -> {
+                        current.setVisibility(View.GONE);
+                        current.setTranslationX(0f);
+                        current.setAlpha(1f);
+                    })
+                    .start();
+        }
+    }
+
+    /** 按下时的缩放 + 微透明反馈，抬起/取消时带一点回弹。 */
+    private void attachPressFeedback(View view) {
+        view.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    v.animate().cancel();
+                    v.animate().scaleX(0.962f).scaleY(0.962f).alpha(0.88f)
+                            .setDuration(90)
+                            .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                            .start();
+                    break;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    v.animate().cancel();
+                    v.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                            .setDuration(220)
+                            .setInterpolator(new android.view.animation.OvershootInterpolator(1.6f))
+                            .start();
+                    break;
+                default:
+                    break;
+            }
+            return false;  // 不拦截触摸，点击事件照常派发
+        });
+    }
+
     private void showHome() {
-        if (homeRoot != null) homeRoot.setVisibility(View.VISIBLE);
-        if (testRoot != null) testRoot.setVisibility(View.GONE);
-        if (settingsRoot != null) settingsRoot.setVisibility(View.GONE);
-        if (licensesRoot != null) licensesRoot.setVisibility(View.GONE);
+        showPage(homeRoot, false);
     }
 
     private void showLicenses() {
-        if (homeRoot != null) homeRoot.setVisibility(View.GONE);
-        if (testRoot != null) testRoot.setVisibility(View.GONE);
-        if (settingsRoot != null) settingsRoot.setVisibility(View.GONE);
-        if (licensesRoot != null) licensesRoot.setVisibility(View.VISIBLE);
+        showPage(licensesRoot, true);
     }
 
     private void showSettings() {
-        if (homeRoot != null) homeRoot.setVisibility(View.GONE);
-        if (testRoot != null) testRoot.setVisibility(View.GONE);
-        if (licensesRoot != null) licensesRoot.setVisibility(View.GONE);
-        if (settingsRoot != null) settingsRoot.setVisibility(View.VISIBLE);
+        showSettings(true);
+    }
+
+    private void showSettings(boolean forward) {
+        showPage(settingsRoot, forward);
     }
 
     private void showTest(int type) {
         testType = type;
-        if (homeRoot != null) homeRoot.setVisibility(View.GONE);
-        if (settingsRoot != null) settingsRoot.setVisibility(View.GONE);
-        if (licensesRoot != null) licensesRoot.setVisibility(View.GONE);
-        if (testRoot != null) testRoot.setVisibility(View.VISIBLE);
         if (testTitleView != null) testTitleView.setText(TEST_TITLES[type]);
 
         final boolean gpuType = type == TEST_GPU_STRESS || type == TEST_MIX_STRESS
@@ -313,6 +410,7 @@ public class MainActivity extends Activity {
         if (modeSelector != null) {
             updatePiSelectorVisibility();
         }
+        showPage(testRoot, true);
         refreshStatus();
     }
 
@@ -395,6 +493,7 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         tile.addView(arrow, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
+        attachPressFeedback(tile);
         tile.setOnClickListener(v -> {
             if (NativeBridge.isRunningNative() || NativeBridge.gpuIsRunning()) {
                 Toast.makeText(this, "先停止当前测试", Toast.LENGTH_SHORT).show();
@@ -723,6 +822,7 @@ public class MainActivity extends Activity {
         row.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
         row.addView(Ui.text(this, title, 14f, Theme.text, false), Ui.lpWeight(1f));
         row.addView(Ui.text(this, "›", 18f, Theme.accent, false));
+        attachPressFeedback(row);
         row.setOnClickListener(v -> onClick.run());
         return row;
     }
@@ -740,7 +840,7 @@ public class MainActivity extends Activity {
         back.setTextSizeCompat(12.5f);
         back.setColors(Theme.track, Theme.cardStroke, Theme.text);
         back.setPaddingDp(10);
-        back.setOnClickListener(v -> showSettings());
+        back.setOnClickListener(v -> showSettings(false));
         bar.addView(back);
         bar.addView(Ui.text(this, "开源许可", 16f, Theme.text, false),
                 Ui.margins(Ui.lpWeight(1f), this, 12, 0, 0, 0));
@@ -828,7 +928,7 @@ public class MainActivity extends Activity {
     /** 统一返回：许可 → 设置 → 首页；测试页返回时顺带停测试；首页需滑两下才退出。 */
     private void handleBack() {
         if (isVisible(licensesRoot)) {
-            showSettings();
+            showSettings(false);
             return;
         }
         if (isVisible(settingsRoot)) {
