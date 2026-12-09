@@ -18,6 +18,7 @@ import android.widget.Toast;
 
 import com.cpustress.ui.CpuChartView;
 import com.cpustress.ui.FlatButton;
+import com.cpustress.ui.GearButton;
 import com.cpustress.ui.ModeSelector;
 import com.cpustress.ui.StepperView;
 import com.cpustress.ui.Theme;
@@ -73,8 +74,10 @@ public class MainActivity extends Activity {
     // 页面
     private View homeRoot;
     private View testRoot;
+    private View settingsRoot;
     private FlatButton backButton;
     private TextView testTitleView;
+    private TextView settingsGpuSource;
 
     // 测试页控件
     private CpuChartView chart;
@@ -112,6 +115,8 @@ public class MainActivity extends Activity {
     private double cpuScore = 0;
     private double gpuScore = 0;
     private boolean finished = false;
+    /** 主题切换会 recreate()，用它把用户带回设置页而不是首页。 */
+    private static boolean pendingSettings = false;
 
     private final Runnable ticker = new Runnable() {
         @Override
@@ -128,15 +133,26 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Theme.load(this);
-        // 压力测试期间不允许系统自动灭屏
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        AppSettings.load(this);
+        try {
+            NativeBridge.setGpuRootEnabled(AppSettings.rootGpu);
+        } catch (Throwable ignored) {
+            // 库未加载时忽略
+        }
+        // 压力测试期间不允许系统自动灭屏（设置页可关）
+        applyKeepScreenOn();
         applyWindowTheme();
 
         cores = Math.max(1, Runtime.getRuntime().availableProcessors());
         setContentView(buildRoot());
         fillDeviceInfo();
 
-        showHome();
+        if (pendingSettings) {
+            pendingSettings = false;
+            showSettings();
+        } else {
+            showHome();
+        }
         handler.post(ticker);
     }
 
@@ -200,11 +216,15 @@ public class MainActivity extends Activity {
 
         homeRoot = buildHomeScreen();
         testRoot = buildTestScreen();
+        settingsRoot = buildSettingsScreen();
 
         root.addView(homeRoot, new android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
         root.addView(testRoot, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        root.addView(settingsRoot, new android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -224,11 +244,19 @@ public class MainActivity extends Activity {
     private void showHome() {
         if (homeRoot != null) homeRoot.setVisibility(View.VISIBLE);
         if (testRoot != null) testRoot.setVisibility(View.GONE);
+        if (settingsRoot != null) settingsRoot.setVisibility(View.GONE);
+    }
+
+    private void showSettings() {
+        if (homeRoot != null) homeRoot.setVisibility(View.GONE);
+        if (testRoot != null) testRoot.setVisibility(View.GONE);
+        if (settingsRoot != null) settingsRoot.setVisibility(View.VISIBLE);
     }
 
     private void showTest(int type) {
         testType = type;
         if (homeRoot != null) homeRoot.setVisibility(View.GONE);
+        if (settingsRoot != null) settingsRoot.setVisibility(View.GONE);
         if (testRoot != null) testRoot.setVisibility(View.VISIBLE);
         if (testTitleView != null) testTitleView.setText(TEST_TITLES[type]);
 
@@ -266,15 +294,9 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 3, 0, 0));
         header.addView(titleBox, Ui.lpWeight(1f));
 
-        FlatButton themeButton = new FlatButton(this, "深色 / 浅色 切换");
-        themeButton.setTextSizeCompat(12f);
-        themeButton.setColors(Theme.track, Theme.cardStroke, Theme.text);
-        themeButton.setPaddingDp(10);
-        themeButton.setOnClickListener(v -> {
-            Theme.toggle(this);
-            recreate();
-        });
-        header.addView(themeButton);
+        GearButton settingsButton = new GearButton(this);
+        settingsButton.setOnClickListener(v -> showSettings());
+        header.addView(settingsButton);
         content.addView(header);
 
         // 6 个入口：两列三行
@@ -408,15 +430,9 @@ public class MainActivity extends Activity {
         testTitleView = Ui.text(this, TEST_TITLES[0], 16f, Theme.text, false);
         bar.addView(testTitleView, Ui.margins(Ui.lpWeight(1f), this, 12, 0, 8, 0));
 
-        FlatButton themeButton = new FlatButton(this, "深色 / 浅色");
-        themeButton.setTextSizeCompat(11.5f);
-        themeButton.setColors(Theme.track, Theme.cardStroke, Theme.text);
-        themeButton.setPaddingDp(9);
-        themeButton.setOnClickListener(v -> {
-            Theme.toggle(this);
-            recreate();
-        });
-        bar.addView(themeButton);
+        GearButton settingsButton = new GearButton(this);
+        settingsButton.setOnClickListener(v -> showSettings());
+        bar.addView(settingsButton);
         content.addView(bar);
 
         content.addView(buildChartCard(), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
@@ -438,6 +454,142 @@ public class MainActivity extends Activity {
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         scroll.setVisibility(View.GONE);
         return scroll;
+    }
+
+    // ---------------------------------------------------------------- 设置页
+
+    private View buildSettingsScreen() {
+        final int pad = Ui.dp(this, 16);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(pad, Ui.dp(this, 12), pad, Ui.dp(this, 24));
+
+        LinearLayout bar = Ui.row(this);
+        FlatButton back = new FlatButton(this, "‹ 返回");
+        back.setTextSizeCompat(12.5f);
+        back.setColors(Theme.track, Theme.cardStroke, Theme.text);
+        back.setPaddingDp(10);
+        back.setOnClickListener(v -> showHome());
+        bar.addView(back);
+        bar.addView(Ui.text(this, "设置", 16f, Theme.text, false),
+                Ui.margins(Ui.lpWeight(1f), this, 12, 0, 0, 0));
+        content.addView(bar);
+
+        // 外观：主题切换搬到这里
+        LinearLayout look = Ui.card(this);
+        look.addView(Ui.label(this, "外观"));
+        LinearLayout themeRow = Ui.row(this);
+        themeRow.addView(Ui.text(this, "主题", 14f, Theme.text, false), Ui.lpWeight(1f));
+
+        FlatButton dark = new FlatButton(this, "深色");
+        dark.setTextSizeCompat(13f);
+        dark.setColors(Theme.dark ? Theme.accent : Theme.track,
+                Theme.dark ? 0 : Theme.cardStroke, Theme.dark ? Theme.background : Theme.text);
+        dark.setOnClickListener(v -> {
+            if (!Theme.dark) {
+                pendingSettings = true;
+                Theme.toggle(this);
+                recreate();
+            }
+        });
+        FlatButton light = new FlatButton(this, "浅色");
+        light.setTextSizeCompat(13f);
+        light.setColors(!Theme.dark ? Theme.accent : Theme.track,
+                !Theme.dark ? 0 : Theme.cardStroke, !Theme.dark ? Theme.background : Theme.text);
+        light.setOnClickListener(v -> {
+            if (Theme.dark) {
+                pendingSettings = true;
+                Theme.toggle(this);
+                recreate();
+            }
+        });
+        themeRow.addView(dark, Ui.margins(Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 0, 8, 0));
+        themeRow.addView(light);
+        look.addView(themeRow, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+        content.addView(look, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+
+        // 测试相关开关
+        LinearLayout test = Ui.card(this);
+        test.addView(Ui.label(this, "测试"));
+        test.addView(switchRow("屏幕常亮", "测试期间禁止系统自动灭屏",
+                AppSettings.keepScreenOn, (view, checked) -> {
+                    AppSettings.setKeepScreenOn(this, checked);
+                    applyKeepScreenOn();
+                }), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+        test.addView(switchRow("持续性能模式", "让系统尽量不因温控降频",
+                AppSettings.sustainedPerf, (view, checked) ->
+                        AppSettings.setSustainedPerf(this, checked)),
+                Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 14, 0, 0));
+        test.addView(switchRow("root 读取 GPU 状态",
+                        "有 su 时用 root 读 /sys/class/kgsl 的 GPU 占用；无 root 自动改用帧率曲线",
+                        AppSettings.rootGpu, (view, checked) -> {
+                            AppSettings.setRootGpu(this, checked);
+                            try {
+                                NativeBridge.setGpuRootEnabled(checked);
+                            } catch (Throwable ignored) {
+                                // 库未加载时忽略
+                            }
+                        }), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 14, 0, 0));
+        content.addView(test, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+
+        // 关于
+        LinearLayout about = Ui.card(this);
+        about.addView(Ui.label(this, "关于"));
+        about.addView(Ui.text(this, "版本 v" + appVersion(), 13f, Theme.text, false),
+                Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 8, 0, 0));
+        settingsGpuSource = Ui.text(this, "GPU 数据源：检测中…", 11.5f, Theme.textDim, true);
+        about.addView(settingsGpuSource, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 8, 0, 0));
+        about.addView(Ui.text(this,
+                "/sys/class/kgsl/kgsl-3d0 默认只对 root 开放，没 root 时本应用读不到，"
+                        + "会自动退化为帧率曲线。\n把应用加入厂商「游戏加速」可让系统接管调度。",
+                11f, Theme.textDim, false), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 10, 0, 0));
+        content.addView(about, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(content, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        scroll.setVisibility(View.GONE);
+        return scroll;
+    }
+
+    private View switchRow(String title, String subtitle, boolean checked,
+                           ToggleSwitch.OnCheckedChangeListener listener) {
+        LinearLayout row = Ui.row(this);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(Ui.text(this, title, 14f, Theme.text, false));
+        TextView sub = Ui.text(this, subtitle, 10.5f, Theme.textDim, false);
+        sub.setLineSpacing(Ui.dp(this, 2), 1f);
+        texts.addView(sub, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 3, 0, 0));
+        row.addView(texts, Ui.lpWeight(1f));
+
+        ToggleSwitch toggle = new ToggleSwitch(this);
+        toggle.setChecked(checked, false);
+        toggle.setOnCheckedChangeListener(listener);
+        row.addView(toggle, Ui.margins(Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 12, 0, 0, 0));
+        return row;
+    }
+
+    private void applyKeepScreenOn() {
+        if (AppSettings.keepScreenOn) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
     }
 
     private View buildChartCard() {
@@ -627,7 +779,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show();
             return;
         }
-        setSustainedPerformance(true);
+        setSustainedPerformance(AppSettings.sustainedPerf);
         updateButtons(true);
         refreshStatus();
     }
@@ -884,6 +1036,16 @@ public class MainActivity extends Activity {
                     gpuChart.setLabel("GPU 帧率");
                     gpuChart.setScale(600f, " fps");
                     gpuChart.pushSample(new float[]{(float) gpu.optDouble("gpu_fps", 0)});
+                }
+            }
+            if (settingsGpuSource != null) {
+                final String src = gpu.optString("gpu_util_source", "none");
+                if ("root".equals(src)) {
+                    settingsGpuSource.setText("GPU 数据源：kgsl（root 读取成功）");
+                } else if ("kgsl".equals(src)) {
+                    settingsGpuSource.setText("GPU 数据源：kgsl（直读）");
+                } else {
+                    settingsGpuSource.setText("GPU 数据源：不可读（改用帧率曲线）");
                 }
             }
             statusView.setText(formatStatus(cpu, gpu));

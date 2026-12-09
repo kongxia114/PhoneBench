@@ -34,8 +34,12 @@ struct GpuSnapshot {
   double fps = 0.0;
   double gflops = 0.0;
   double score = 0.0;      // MPix/s
-  double utilPercent = -1; // 系统 GPU 占用（kgsl），-1 = 读不到
+  double utilPercent = -1; // 系统 GPU 占用，-1 = 读不到
+  std::string utilSource = "none";  // "kgsl" / "root" / "none"
 };
+
+// 是否允许在有 su 的机器上用 root 读 kgsl（默认开）。
+void SetGpuRootEnabled(bool enabled);
 
 class GpuEngine {
  public:
@@ -75,6 +79,7 @@ class GpuEngine {
   double gflops_ = 0.0;
   double score_ = 0.0;
   double util_ = -1.0;  // kgsl GPU 占用；-1 表示读不到
+  std::string utilSource_ = "none";
 };
 
 }  // namespace cst

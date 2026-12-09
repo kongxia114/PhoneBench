@@ -62,4 +62,7 @@ public final class NativeBridge {
      * gpu_fps / gpu_gflops / gpu_score（MPix/s）。
      */
     public static native String gpuSnapshotJson();
+
+    /** 是否允许用 root（su）读取 /sys/class/kgsl 的 GPU 占用，设置页可关。 */
+    public static native void setGpuRootEnabled(boolean enabled);
 }

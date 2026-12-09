@@ -55,58 +55,118 @@ bool ReadSmallFile(const char* path, std::string* out) {
   return true;
 }
 
-// 从 /sys/class/kgsl/kgsl-3d0 读系统 GPU 占用百分比。
-//   优先 gpu_busy_percentage；否则用 gpubusy（"busy total" 计数）差分。
-// 读不到（SELinux 拒绝）返回 -1，UI 会退化为显示帧率曲线。
-double ReadKgslBusyPercent() {
-  static bool probed = false;
-  static int mode = 0;  // 1 = percentage, 2 = gpubusy, -1 = 不可用
-  static unsigned long long prevBusy = 0;
-  static unsigned long long prevTotal = 0;
-
-  if (!probed) {
-    probed = true;
-    std::string text;
-    if (ReadSmallFile("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage", &text)) {
-      mode = 1;
-    } else if (ReadSmallFile("/sys/class/kgsl/kgsl-3d0/gpubusy", &text)) {
-      mode = 2;
-    } else {
-      mode = -1;
-    }
+// 跑一条 shell 命令并取第一行输出（最多 128 字节），失败返回空串。
+std::string RunCommand(const char* command) {
+  std::FILE* pipe = popen(command, "r");
+  if (pipe == nullptr) return std::string();
+  char buf[128];
+  std::string out;
+  if (std::fgets(buf, sizeof(buf), pipe) != nullptr) out = buf;
+  pclose(pipe);
+  while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) {
+    out.pop_back();
   }
-  if (mode == -1) return -1.0;
+  return out;
+}
+
+std::atomic<bool> g_allowRootGpu{true};
+
+struct KgslState {
+  int mode = 0;  // 0 未探测；1 直读百分比；2 直读 gpubusy；3 root 百分比；4 root gpubusy；-1 不可用
+  std::string source = "none";
+  unsigned long long prevBusy = 0;
+  unsigned long long prevTotal = 0;
+};
+KgslState g_kgsl;
+
+const char* kKgslPct = "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage";
+const char* kKgslBusy = "/sys/class/kgsl/kgsl-3d0/gpubusy";
+
+void ProbeKgsl() {
+  std::string text;
+  if (ReadSmallFile(kKgslPct, &text)) {
+    g_kgsl.mode = 1;
+    g_kgsl.source = "kgsl";
+    return;
+  }
+  if (ReadSmallFile(kKgslBusy, &text)) {
+    g_kgsl.mode = 2;
+    g_kgsl.source = "kgsl";
+    return;
+  }
+  if (!g_allowRootGpu.load(std::memory_order_relaxed)) {
+    g_kgsl.mode = -1;
+    g_kgsl.source = "none";
+    return;
+  }
+  // 有 su 的机器（root）走一次 su -c；timeout 防止权限弹窗卡住测试线程
+  const std::string which = RunCommand("command -v su 2>/dev/null");
+  if (which.find("su") == std::string::npos) {
+    g_kgsl.mode = -1;
+    g_kgsl.source = "none";
+    return;
+  }
+  const std::string pct = RunCommand(
+      "timeout 3 su -c 'cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage' 2>/dev/null");
+  if (!pct.empty() && pct[0] >= '0' && pct[0] <= '9') {
+    g_kgsl.mode = 3;
+    g_kgsl.source = "root";
+    LogLine("GPU 利用率：通过 root 读取 kgsl 成功");
+    return;
+  }
+  const std::string busy =
+      RunCommand("timeout 3 su -c 'cat /sys/class/kgsl/kgsl-3d0/gpubusy' 2>/dev/null");
+  unsigned long long b = 0, t = 0;
+  if (std::sscanf(busy.c_str(), "%llu %llu", &b, &t) == 2) {
+    g_kgsl.mode = 4;
+    g_kgsl.source = "root";
+    LogLine("GPU 利用率：通过 root 读取 gpubusy 成功");
+    return;
+  }
+  g_kgsl.mode = -1;
+  g_kgsl.source = "none";
+  LogLine("GPU 利用率：kgsl 不可读（无权限且无可用 su）");
+}
+
+// 读系统 GPU 占用百分比；读不到返回 -1。
+double ReadKgslBusyPercent() {
+  if (g_kgsl.mode == 0) ProbeKgsl();
+  if (g_kgsl.mode == -1) return -1.0;
+
+  const bool viaRoot = g_kgsl.mode >= 3;
+  const bool useBusyCounter = g_kgsl.mode == 2 || g_kgsl.mode == 4;
 
   std::string text;
-  if (mode == 1) {
-    if (!ReadSmallFile("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage", &text)) {
-      mode = -1;
+  if (useBusyCounter) {
+    if (viaRoot) {
+      text = RunCommand("timeout 3 su -c 'cat /sys/class/kgsl/kgsl-3d0/gpubusy' 2>/dev/null");
+    } else if (!ReadSmallFile(kKgslBusy, &text)) {
+      g_kgsl.mode = -1;
       return -1.0;
     }
-    return std::min(100.0, std::max(0.0, std::atof(text.c_str())));
+    unsigned long long busy = 0, total = 0;
+    if (std::sscanf(text.c_str(), "%llu %llu", &busy, &total) != 2) return -1.0;
+    if (g_kgsl.prevTotal == 0 || total <= g_kgsl.prevTotal) {
+      g_kgsl.prevBusy = busy;
+      g_kgsl.prevTotal = total;
+      return -1.0;
+    }
+    const double dBusy = static_cast<double>(busy - g_kgsl.prevBusy);
+    const double dTotal = static_cast<double>(total - g_kgsl.prevTotal);
+    g_kgsl.prevBusy = busy;
+    g_kgsl.prevTotal = total;
+    if (dTotal <= 0.0) return -1.0;
+    return std::min(100.0, std::max(0.0, 100.0 * dBusy / dTotal));
   }
 
-  if (!ReadSmallFile("/sys/class/kgsl/kgsl-3d0/gpubusy", &text)) {
-    mode = -1;
+  if (viaRoot) {
+    text = RunCommand("timeout 3 su -c 'cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage' 2>/dev/null");
+  } else if (!ReadSmallFile(kKgslPct, &text)) {
+    g_kgsl.mode = -1;
     return -1.0;
   }
-  unsigned long long busy = 0;
-  unsigned long long total = 0;
-  if (std::sscanf(text.c_str(), "%llu %llu", &busy, &total) != 2) {
-    mode = -1;
-    return -1.0;
-  }
-  if (prevTotal == 0 || total <= prevTotal) {
-    prevBusy = busy;
-    prevTotal = total;
-    return -1.0;
-  }
-  const double dBusy = static_cast<double>(busy - prevBusy);
-  const double dTotal = static_cast<double>(total - prevTotal);
-  prevBusy = busy;
-  prevTotal = total;
-  if (dTotal <= 0.0) return -1.0;
-  return std::min(100.0, std::max(0.0, 100.0 * dBusy / dTotal));
+  if (text.empty()) return -1.0;
+  return std::min(100.0, std::max(0.0, std::atof(text.c_str())));
 }
 
 GLuint Compile(GLenum type, const char* src, std::string* error) {  GLuint shader = glCreateShader(type);
@@ -125,6 +185,11 @@ GLuint Compile(GLenum type, const char* src, std::string* error) {  GLuint shade
 }
 
 }  // namespace
+
+void SetGpuRootEnabled(bool enabled) {
+  g_allowRootGpu.store(enabled, std::memory_order_relaxed);
+  g_kgsl = KgslState();  // 重新探测（下次采样时再决定走直读 / root / 不可用）
+}
 
 GpuEngine& GpuEngine::Instance() {
   static GpuEngine engine;
@@ -195,6 +260,7 @@ void GpuEngine::Publish(bool running, bool done, long long frames, double elapse
   const double util = ReadKgslBusyPercent();
   std::lock_guard<std::mutex> lock(mutex_);
   if (util >= 0.0) util_ = util;
+  utilSource_ = g_kgsl.source;
   done_ = done;
   const double seconds = elapsed > 0.0 ? elapsed : 0.0;
   const double fps = seconds > 0.0 ? static_cast<double>(frames) / seconds : 0.0;
@@ -391,6 +457,7 @@ GpuSnapshot GpuEngine::TakeSnapshot() const {
   s.gflops = gflops_;
   s.score = score_;
   s.utilPercent = util_;
+  s.utilSource = utilSource_;
   return s;
 }
 
@@ -401,11 +468,13 @@ std::string GpuEngine::SnapshotJson() const {
                 "{\"gpu_available\":%s,\"gpu_running\":%s,\"gpu_done\":%s,"
                 "\"gpu_mode\":\"%s\",\"gpu_size\":%d,\"gpu_frames\":%lld,"
                 "\"gpu_elapsed_sec\":%.3f,\"gpu_fps\":%.2f,\"gpu_gflops\":%.2f,"
-                "\"gpu_score\":%.1f,\"gpu_util\":%.1f,\"gpu_util_available\":%s}",
+                "\"gpu_score\":%.1f,\"gpu_util\":%.1f,\"gpu_util_available\":%s,"
+                "\"gpu_util_source\":\"%s\"}",
                 s.available ? "true" : "false", s.running ? "true" : "false",
                 s.done ? "true" : "false", s.mode == kGpuBench ? "bench" : "stress",
                 s.size, s.frames, s.elapsedSec, s.fps, s.gflops, s.score,
-                s.utilPercent, s.utilPercent >= 0.0 ? "true" : "false");
+                s.utilPercent, s.utilPercent >= 0.0 ? "true" : "false",
+                s.utilSource.c_str());
   return std::string(buf);
 }
 

@@ -87,6 +87,13 @@ JNIEXPORT jstring JNICALL Java_com_cpustress_NativeBridge_gpuSnapshotJson(JNIEnv
   return ToJavaString(env, cst::GpuEngine::Instance().SnapshotJson());
 }
 
+// 是否允许有 su 的机器用 root 读 kgsl（设置页开关）
+JNIEXPORT void JNICALL Java_com_cpustress_NativeBridge_setGpuRootEnabled(JNIEnv* /*env*/,
+                                                                        jclass /*clazz*/,
+                                                                        jboolean enabled) {
+  cst::SetGpuRootEnabled(enabled == JNI_TRUE);
+}
+
 // ---------------------------------------------------------------- 日志
 
 JNIEXPORT jstring JNICALL Java_com_cpustress_NativeBridge_drainLog(JNIEnv* env, jclass /*clazz*/) {
