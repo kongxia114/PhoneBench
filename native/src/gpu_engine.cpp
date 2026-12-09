@@ -13,7 +13,7 @@ namespace cst {
 namespace {
 
 constexpr int kSize = 1024;            // 离屏分辨率 1024x1024
-constexpr int kBenchFrames = 300;      // 跑分跑 300 帧
+constexpr int kBenchFrames = 600;      // 跑分跑 600 帧（约 2 秒）
 constexpr double kFlopsPerPixel = 128.0 * 12.0;  // 估算：着色器 128 次迭代，每次约 12 FLOPs
 
 const char* kVertexShader = R"(#version 300 es
@@ -122,6 +122,7 @@ void GpuEngine::Stop() {
 }
 
 void GpuEngine::Publish(bool running, bool done, long long frames, double elapsed) {
+  frames_.store(frames, std::memory_order_relaxed);
   std::lock_guard<std::mutex> lock(mutex_);
   done_ = done;
   const double seconds = elapsed > 0.0 ? elapsed : 0.0;

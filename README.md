@@ -192,7 +192,8 @@ adb shell am start -n com.cpustress/.MainActivity --ez light true
   全屏三角形 + 128 次迭代的 ALU 循环，每帧 `glFinish()` 后计时；不依赖窗口尺寸和 vsync。
   指标：fps、估算 GFLOPS、分数（MPix/s）。
 - **跑分口径**（自定，不对外可比）：CPU 分 = Gop/s × 1000；GPU 分 = fps × 像素 / 1e6（MPix/s）；
-  综合分 = 两者相加。
+  综合分 = 两者相加。CPU 跑分固定每线程 20 亿 op（约 1.6~2 s），GPU 跑分固定 600 帧（约 1.7 s）。
+  实机参考（骁龙 8 Elite，8 线程）：CPU 分数 ≈ 10093、GPU 分数 ≈ 378、综合 ≈ 9265。
 - **屏幕常亮**：`FLAG_KEEP_SCREEN_ON` + 根 View `setKeepScreenOn(true)`，压力测试期间不会自动灭屏。
 - **持续性能模式**：测试进行中调用 `Window.setSustainedPerformanceMode(true)`，减少温控降频抖动。
 - **游戏模式**：`GameManager.getGameMode()` 只读展示（标准/性能/省电/不支持）。Android 没有给

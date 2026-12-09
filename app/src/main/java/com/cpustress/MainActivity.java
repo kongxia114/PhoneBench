@@ -93,6 +93,7 @@ public class MainActivity extends Activity {
     private TextView tempValue;
     private TextView utilHint;
     private LinearLayout gpuCard;
+    private LinearLayout testCard;
     private TextView gpuFpsValue;
     private TextView gpuFlopsValue;
     private TextView gpuScoreValue;
@@ -233,7 +234,9 @@ public class MainActivity extends Activity {
         final boolean gpuType = type == TEST_GPU_STRESS || type == TEST_MIX_STRESS
                 || type == TEST_GPU_BENCH || type == TEST_MIX_BENCH;
         final boolean cpuOnly = type == TEST_CPU_STRESS;
+        final boolean gpuOnly = type == TEST_GPU_STRESS || type == TEST_GPU_BENCH;
         if (gpuCard != null) gpuCard.setVisibility(gpuType ? View.VISIBLE : View.GONE);
+        if (testCard != null) testCard.setVisibility(gpuOnly ? View.GONE : View.VISIBLE);
         if (modeSelector != null) {
             modeSelector.setVisibility(cpuOnly ? View.VISIBLE : View.GONE);
         }
@@ -483,21 +486,21 @@ public class MainActivity extends Activity {
     }
 
     private View buildTestCard() {
-        LinearLayout card = Ui.card(this);
+        testCard = Ui.card(this);
 
         modeSelector = new ModeSelector(this, "CPU 测试类型", MODE_NAMES);
-        card.addView(modeSelector, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+        testCard.addView(modeSelector, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
         View divider = new View(this);
         divider.setBackgroundColor(Theme.divider);
-        card.addView(divider, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+        testCard.addView(divider, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 Ui.dp(this, 1)), this, 0, 6, 0, 6));
 
         threadStepper = new StepperView(this, "线程数", cores, 1, Math.max(cores * 2, cores));
-        card.addView(threadStepper, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+        testCard.addView(threadStepper, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
-        return card;
+        return testCard;
     }
 
     private View buildStatusCard() {

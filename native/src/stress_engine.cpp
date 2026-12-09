@@ -22,7 +22,7 @@ volatile float g_sink_f32 = 0.0f;
 std::mutex g_logMutex;
 std::deque<std::string> g_logs;
 
-constexpr long long kBenchOpsPerThread = 200000000LL;  // CPU 跑分：每线程 2 亿 op
+constexpr long long kBenchOpsPerThread = 2000000000LL;  // CPU 跑分：每线程 20 亿 op（约 2 秒）
 
 
 // 整数吞吐：移位 + 异或链，每次 3 个 op（3 条 ALU 指令）。
@@ -291,7 +291,10 @@ void StressEngine::Stop() {
     if (t.joinable()) t.join();
   }
   workers_.clear();
-  stopTime_ = std::chrono::steady_clock::now();
+  // 跑分自然结束时不要覆盖结束时间，否则 elapsed 被拉长、分数会变小
+  if (!benchDone_.load(std::memory_order_relaxed)) {
+    stopTime_ = std::chrono::steady_clock::now();
+  }
   running_.store(false, std::memory_order_relaxed);
   LogLine("已停止测试");
 }
