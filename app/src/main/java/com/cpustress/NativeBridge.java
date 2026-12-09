@@ -47,4 +47,19 @@ public final class NativeBridge {
     public static native String drainLog();
 
     public static native void clearLog();
+
+    // ---------------------------------------------------------------- GPU（离屏 EGL）
+
+    /** GPU 压力模式：0 = 持续压，1 = 固定帧数跑分。 */
+    public static native boolean gpuStart(int mode);
+
+    public static native void gpuStop();
+
+    public static native boolean gpuIsRunning();
+
+    /**
+     * GPU 快照 JSON：gpu_available / gpu_running / gpu_done / gpu_frames /
+     * gpu_fps / gpu_gflops / gpu_score（MPix/s）。
+     */
+    public static native String gpuSnapshotJson();
 }

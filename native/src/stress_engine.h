@@ -23,14 +23,16 @@ enum StressMode : int {
   kModeFloat = 1,    // 浮点 (FMA) 吞吐
   kModeMemory = 2,   // 内存读写带宽
   kModeChess = 3,    // 国际象棋：N 皇后搜索（重负载、可出日志）
-  kModeCount = 4
+  kModeCpuBench = 4, // CPU 跑分：固定工作量，跑完自动结束
+  kModeCount = 5
 };
 
-const char* ModeKey(StressMode mode);    // "integer" / "float" / "memory" / "chess"
+const char* ModeKey(StressMode mode);    // "integer" / "float" / "memory" / "chess" / "bench"
 const char* ModeLabel(StressMode mode);  // 中文标签
 
 struct Snapshot {
   bool running = false;
+  bool done = false;  // 跑分模式下：固定工作量已跑完
   StressMode mode = kModeInteger;
   int threadCount = 0;
   double elapsedSec = 0.0;
@@ -73,6 +75,8 @@ class StressEngine {
   std::atomic<int> ready_{0};  // 起跑线：所有线程就绪后一起开跑
   std::atomic<bool> go_{false};
   std::atomic<long long> solutions_{0};
+  std::atomic<bool> benchDone_{false};
+  std::atomic<int> benchWorkersDone_{0};
   std::chrono::steady_clock::time_point startTime_{};
   std::chrono::steady_clock::time_point stopTime_{};
   int threadCount_ = 0;
@@ -86,5 +90,6 @@ std::string CpuInfoJson();
 // 日志只存在内存里的环形缓冲，进程结束自动消失，不落盘、不需要清理文件。
 void ClearLog();
 std::string DrainLog();
+void LogLine(const char* fmt, ...);
 
 }  // namespace cst

@@ -22,18 +22,8 @@ volatile float g_sink_f32 = 0.0f;
 std::mutex g_logMutex;
 std::deque<std::string> g_logs;
 
-void LogLine(const char* fmt, ...) {
-  char buf[256];
-  va_list args;
-  va_start(args, fmt);
-  std::vsnprintf(buf, sizeof(buf), fmt, args);
-  va_end(args);
-  std::lock_guard<std::mutex> lock(g_logMutex);
-  if (static_cast<int>(g_logs.size()) >= kLogCapacity) {
-    g_logs.pop_front();
-  }
-  g_logs.emplace_back(buf);
-}
+constexpr long long kBenchOpsPerThread = 200000000LL;  // CPU 跑分：每线程 2 亿 op
+
 
 // 整数吞吐：移位 + 异或链，每次 3 个 op（3 条 ALU 指令）。
 unsigned long long IntChunk(unsigned long long seed, long long rounds, long long* ops) {
@@ -175,11 +165,25 @@ void AppendJsonEscaped(std::string* out, const std::string& value) {
 
 }  // namespace
 
+void LogLine(const char* fmt, ...) {
+  char buf[256];
+  va_list args;
+  va_start(args, fmt);
+  std::vsnprintf(buf, sizeof(buf), fmt, args);
+  va_end(args);
+  std::lock_guard<std::mutex> lock(g_logMutex);
+  if (static_cast<int>(g_logs.size()) >= kLogCapacity) {
+    g_logs.pop_front();
+  }
+  g_logs.emplace_back(buf);
+}
+
 const char* ModeKey(StressMode mode) {
   switch (mode) {
     case kModeFloat: return "float";
     case kModeMemory: return "memory";
     case kModeChess: return "chess";
+    case kModeCpuBench: return "bench";
     default: return "integer";
   }
 }
@@ -189,6 +193,7 @@ const char* ModeLabel(StressMode mode) {
     case kModeFloat: return "浮点 FMA";
     case kModeMemory: return "内存带宽";
     case kModeChess: return "国际象棋 N 皇后";
+    case kModeCpuBench: return "CPU 跑分";
     default: return "整数";
   }
 }
@@ -225,6 +230,12 @@ bool StressEngine::Start(int threadCount, StressMode mode, std::string* error) {
   }
   if (mode < kModeInteger || mode >= kModeCount) mode = kModeInteger;
 
+  // 上一轮（可能是跑分自然结束）的线程先回收，否则 std::thread 会析构时 terminate
+  for (auto& t : workers_) {
+    if (t.joinable()) t.join();
+  }
+  workers_.clear();
+
   const int threads = ClampThreads(threadCount);
   ops_.reset(new std::atomic<long long>[static_cast<size_t>(threads)]);
   for (int i = 0; i < threads; ++i) {
@@ -234,6 +245,8 @@ bool StressEngine::Start(int threadCount, StressMode mode, std::string* error) {
   threadCount_ = threads;
   mode_ = mode;
   solutions_.store(0, std::memory_order_relaxed);
+  benchDone_.store(false, std::memory_order_relaxed);
+  benchWorkersDone_.store(0, std::memory_order_relaxed);
   stop_.store(false, std::memory_order_relaxed);
   running_.store(true, std::memory_order_relaxed);
   ready_.store(0, std::memory_order_relaxed);
@@ -245,6 +258,9 @@ bool StressEngine::Start(int threadCount, StressMode mode, std::string* error) {
   LogLine("开始测试：%s，线程 %d", ModeLabel(mode), threads);
   if (mode == kModeChess) {
     LogLine("棋盘 %dx%d，搜索节点计数（每节点 1 op），完成一轮会自动重跑", kChessN, kChessN);
+  } else if (mode == kModeCpuBench) {
+    LogLine("跑分固定工作量：每线程 %lld 百万 op，跑完自动结束",
+            kBenchOpsPerThread / 1000000LL);
   }
 
   workers_.reserve(static_cast<size_t>(threads));
@@ -319,6 +335,22 @@ void StressEngine::WorkerMain(int index, int mode, long long /*iterationsPerChun
     }
     totalOps += chunkOps;
     counter.store(totalOps, std::memory_order_relaxed);
+
+    // 跑分模式：跑满固定工作量后退出；所有线程跑完才算这一轮结束
+    if (mode == kModeCpuBench && totalOps >= kBenchOpsPerThread) {
+      break;
+    }
+  }
+
+  if (mode == kModeCpuBench) {
+    const int done = benchWorkersDone_.fetch_add(1, std::memory_order_acq_rel) + 1;
+    if (done >= threadCount_) {
+      stopTime_ = std::chrono::steady_clock::now();
+      const double seconds = std::chrono::duration<double>(stopTime_ - startTime_).count();
+      benchDone_.store(true, std::memory_order_relaxed);
+      running_.store(false, std::memory_order_relaxed);
+      LogLine("CPU 跑分完成：%.2f s", seconds > 0.0 ? seconds : 0.0);
+    }
   }
 }
 
@@ -366,6 +398,7 @@ Snapshot StressEngine::TakeSnapshot() const {
   std::lock_guard<std::mutex> lock(mutex_);
   Snapshot s;
   s.running = running_.load(std::memory_order_relaxed);
+  s.done = benchDone_.load(std::memory_order_relaxed);
   s.mode = mode_;
   s.threadCount = threadCount_;
   s.solutions = solutions_.load(std::memory_order_relaxed);
@@ -402,6 +435,8 @@ std::string StressEngine::SnapshotJson() const {
   out.append("{");
   out.append("\"running\":");
   out.append(s.running ? "true" : "false");
+  out.append(",\"done\":");
+  out.append(s.done ? "true" : "false");
   out.append(",\"mode\":");
   AppendJsonEscaped(&out, ModeKey(s.mode));
   std::snprintf(buf, sizeof(buf),

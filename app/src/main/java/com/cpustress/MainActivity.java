@@ -1,6 +1,7 @@
 package com.cpustress;
 
 import android.app.Activity;
+import android.app.GameManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -29,42 +30,86 @@ import org.json.JSONObject;
 import java.util.Locale;
 
 /**
- * CPU 性能测试主界面：设备信息 + 任务管理器风格折线图 + 测试类型 + 状态 + 开始/暂停。
- * 界面全部由代码构建、控件全部自绘（见 com.cpustress.ui），不依赖原生控件外观。
+ * 主界面：首页 6 个入口（CPU/GPU 压力、混合压力、CPU/GPU/综合跑分），
+ * 点进去是测试页（曲线 + 参数 + 状态 + 日志 + 开始/暂停）。
+ * 界面全部由代码构建、控件全部自绘（见 com.cpustress.ui）。
  */
 public class MainActivity extends Activity {
 
     private static final long TICK_MS = 500L;
+
+    // 首页 6 个入口
+    private static final int TEST_CPU_STRESS = 0;
+    private static final int TEST_GPU_STRESS = 1;
+    private static final int TEST_MIX_STRESS = 2;
+    private static final int TEST_CPU_BENCH = 3;
+    private static final int TEST_GPU_BENCH = 4;
+    private static final int TEST_MIX_BENCH = 5;
+
+    private static final String[] TEST_TITLES = {
+            "CPU 压力测试", "GPU 压力测试", "CPU + GPU 混合压力",
+            "CPU 跑分", "GPU 跑分", "CPU + GPU 综合跑分"
+    };
+    private static final String[] TEST_SUBTITLES = {
+            "整数 / 浮点 / 内存带宽 / 国际象棋，可调线程数",
+            "离屏 1024² 着色器满载，看 fps 与估算 GFLOPS",
+            "CPU 浮点 + GPU 同时满载，测整机散热与降频",
+            "固定工作量，输出 CPU 分数与耗时",
+            "固定 300 帧离屏渲染，输出 GPU 分数",
+            "CPU + GPU 依次跑分，输出综合分"
+    };
+
     private static final String[] MODE_NAMES = {
             "整数吞吐 (ALU)", "浮点 FMA (FPU)", "内存带宽 (MEM)", "国际象棋 (N 皇后)"
     };
     private static final String[] MODE_SHORT = {"整数", "浮点", "内存带宽", "国际象棋"};
 
+    private static final int GPU_STRESS = 0;
+    private static final int GPU_BENCH = 1;
+    private static final int CPU_BENCH_MODE = 4;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
 
+    // 页面
+    private View homeRoot;
+    private View testRoot;
+    private FlatButton backButton;
+    private TextView testTitleView;
+
+    // 测试页控件
     private CpuChartView chart;
     private ToggleSwitch perCoreSwitch;
     private ModeSelector modeSelector;
     private StepperView threadStepper;
     private FlatButton startButton;
     private FlatButton pauseButton;
-
-    private TextView deviceNameValue;
-    private TextView androidValue;
-    private TextView cpuNameValue;
-    private TextView coreValue;
+    private TextView statusView;
+    private TextView logView;
+    private ScrollView logScroll;
+    private final StringBuilder logText = new StringBuilder();
+    private TextView debugView;
     private TextView utilValue;
     private TextView freqValue;
     private TextView tempValue;
     private TextView utilHint;
-    private TextView statusView;
-    private TextView debugView;
-    private TextView logView;
-    private ScrollView logScroll;
-    private final StringBuilder logText = new StringBuilder();
+    private LinearLayout gpuCard;
+    private TextView gpuFpsValue;
+    private TextView gpuFlopsValue;
+    private TextView gpuScoreValue;
+
+    // 首页设备卡
+    private TextView deviceNameValue;
+    private TextView androidValue;
+    private TextView cpuNameValue;
+    private TextView coreValue;
 
     private int cores = 1;
+    private int testType = TEST_CPU_STRESS;
     private boolean debugOn = false;
+    private int mixStage = 0;          // 0 空闲 / 1 CPU 跑分 / 2 GPU 跑分
+    private double cpuScore = 0;
+    private double gpuScore = 0;
+    private boolean finished = false;
 
     private final Runnable ticker = new Runnable() {
         @Override
@@ -72,6 +117,7 @@ public class MainActivity extends Activity {
             sampleSystem();
             refreshStatus();
             appendLog(NativeBridge.drainLog());
+            updateBenchFlow();
             handler.postDelayed(this, TICK_MS);
         }
     };
@@ -80,36 +126,16 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Theme.load(this);
+        // 压力测试期间不允许系统自动灭屏
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         applyWindowTheme();
 
         cores = Math.max(1, Runtime.getRuntime().availableProcessors());
-        setContentView(buildScreen());
+        setContentView(buildRoot());
         fillDeviceInfo();
 
-        startButton.setOnClickListener(v -> startStress());
-        pauseButton.setOnClickListener(v -> pauseStress());
-        updateButtons(false);
-
-        // 调试用：
-        //   adb shell am start -n com.cpustress/.MainActivity --ez grid true --ez run true --ei mode 3
-        // --ez grid 每核格子，--ez run 自动开始，--ei mode 预设测试类型（0..3，3=国际象棋）
-        final int presetMode = getIntent().getIntExtra("mode", -1);
-        if (presetMode >= 0 && presetMode < MODE_NAMES.length) {
-            modeSelector.setSelectedIndex(presetMode);
-        }
-        if (getIntent().getBooleanExtra("grid", false)) {
-            perCoreSwitch.setChecked(true, false);
-            applyChartMode(true);
-        }
-        if (getIntent().getBooleanExtra("light", false) && Theme.dark) {
-            Theme.toggle(this);
-            recreate();
-            return;
-        }
-        if (getIntent().getBooleanExtra("run", false)) {
-            startButton.post(this::startStress);
-        }
+        showHome();
+        handler.post(ticker);
     }
 
     @Override
@@ -117,9 +143,7 @@ public class MainActivity extends Activity {
         super.onResume();
         handler.removeCallbacks(ticker);
         handler.post(ticker);
-        if (NativeBridge.isRunningNative()) {
-            updateButtons(true);
-        }
+        updateButtons(NativeBridge.isRunningNative() || NativeBridge.gpuIsRunning());
     }
 
     @Override
@@ -135,12 +159,8 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    // ---------------------------------------------------------------- 界面构建
+    // ---------------------------------------------------------------- 窗口
 
-    /**
-     * targetSdk 35+ 强制 edge-to-edge，内容会画到状态栏/导航栏底下。
-     * 这里把窗口底色设成主题背景，并按深/浅色切换状态栏图标的明暗。
-     */
     private void applyWindowTheme() {
         final Window window = getWindow();
         final View decor = window.getDecorView();
@@ -155,108 +175,190 @@ public class MainActivity extends Activity {
             }
         } else {
             int flags = Theme.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            }
             decor.setSystemUiVisibility(flags);
             window.setStatusBarColor(Theme.background);
             window.setNavigationBarColor(Theme.background);
         }
     }
 
-    private View buildScreen() {
-        final int pad = Ui.dp(this, 16);
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(pad, Ui.dp(this, 12), pad, Ui.dp(this, 20));
-        root.setBackgroundColor(Theme.background);
-
-        root.addView(buildHeader());
-        root.addView(buildDeviceCard());
-        root.addView(buildChartCard());
-        root.addView(buildTestCard());
-        root.addView(buildStatusCard());
-        root.addView(buildLogCard());
-        root.addView(buildActions());
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setBackgroundColor(Theme.background);
-        scroll.addView(root, new ScrollView.LayoutParams(
-                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
-        // 避开状态栏 / 手势条（edge-to-edge 下必须自己加 inset）
-        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
-            int top;
-            int bottom;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                android.graphics.Insets bars = insets.getInsets(
-                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                top = bars.top;
-                bottom = bars.bottom;
-            } else {
-                top = insets.getSystemWindowInsetTop();
-                bottom = insets.getSystemWindowInsetBottom();
-            }
-            v.setPadding(v.getPaddingLeft(), top, v.getPaddingRight(), bottom);
-            return insets;
-        });
-        scroll.requestApplyInsets();
-        return scroll;
+    /** 测试进行中开启"持续性能模式"，让系统不要因为温控随便降频。 */
+    private void setSustainedPerformance(boolean on) {
+        try {
+            getWindow().setSustainedPerformanceMode(on);
+        } catch (Throwable ignored) {
+            // 部分设备不支持，忽略
+        }
     }
 
-    private View buildHeader() {
-        LinearLayout row = Ui.row(this);
+    // ---------------------------------------------------------------- 根布局
 
+    private View buildRoot() {
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.setBackgroundColor(Theme.background);
+
+        homeRoot = buildHomeScreen();
+        testRoot = buildTestScreen();
+
+        root.addView(homeRoot, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        root.addView(testRoot, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // 避开状态栏 / 手势条
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(0, bars.top, 0, bars.bottom);
+                return insets;
+            });
+        }
+        root.setKeepScreenOn(true);
+        return root;
+    }
+
+    private void showHome() {
+        if (homeRoot != null) homeRoot.setVisibility(View.VISIBLE);
+        if (testRoot != null) testRoot.setVisibility(View.GONE);
+    }
+
+    private void showTest(int type) {
+        testType = type;
+        if (homeRoot != null) homeRoot.setVisibility(View.GONE);
+        if (testRoot != null) testRoot.setVisibility(View.VISIBLE);
+        if (testTitleView != null) testTitleView.setText(TEST_TITLES[type]);
+
+        final boolean gpuType = type == TEST_GPU_STRESS || type == TEST_MIX_STRESS
+                || type == TEST_GPU_BENCH || type == TEST_MIX_BENCH;
+        final boolean cpuOnly = type == TEST_CPU_STRESS;
+        if (gpuCard != null) gpuCard.setVisibility(gpuType ? View.VISIBLE : View.GONE);
+        if (modeSelector != null) {
+            modeSelector.setVisibility(cpuOnly ? View.VISIBLE : View.GONE);
+        }
+        if (threadStepper != null) {
+            threadStepper.setVisibility(type == TEST_GPU_STRESS || type == TEST_GPU_BENCH
+                    ? View.GONE : View.VISIBLE);
+        }
+        refreshStatus();
+    }
+
+    // ---------------------------------------------------------------- 首页
+
+    private View buildHomeScreen() {
+        final int pad = Ui.dp(this, 16);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(pad, Ui.dp(this, 12), pad, Ui.dp(this, 24));
+
+        // 标题
+        LinearLayout header = Ui.row(this);
         LinearLayout titleBox = new LinearLayout(this);
         titleBox.setOrientation(LinearLayout.VERTICAL);
-        titleBox.addView(Ui.text(this, "CPU 压力测试", 15f, Theme.textDim, false));
-        titleBox.addView(Ui.text(this, "v" + appVersion() + " · 4 种压力模式", 10.5f,
+        titleBox.addView(Ui.text(this, "CPU / GPU 压力测试", 19f, Theme.text, false));
+        titleBox.addView(Ui.text(this, "v" + appVersion() + " · 6 种测试模式", 11f,
                 Theme.textDim, false), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 2, 0, 0));
-        row.addView(titleBox, Ui.lpWeight(1f));
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 3, 0, 0));
+        header.addView(titleBox, Ui.lpWeight(1f));
 
         FlatButton themeButton = new FlatButton(this, "深色 / 浅色 切换");
-        themeButton.setTextSizeCompat(12.5f);
+        themeButton.setTextSizeCompat(12f);
         themeButton.setColors(Theme.track, Theme.cardStroke, Theme.text);
-        themeButton.setPaddingDp(12);
+        themeButton.setPaddingDp(10);
         themeButton.setOnClickListener(v -> {
             Theme.toggle(this);
             recreate();
         });
-        row.addView(themeButton);
-        return row;
+        header.addView(themeButton);
+        content.addView(header);
+
+        // 6 个入口：两列三行
+        for (int row = 0; row < 3; row++) {
+            LinearLayout line = Ui.row(this);
+            line.setPadding(0, 0, 0, 0);
+            LinearLayout.LayoutParams lineLp = Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            for (int col = 0; col < 2; col++) {
+                final int index = row * 2 + col;
+                View tile = buildEntryTile(index);
+                LinearLayout.LayoutParams lp = Ui.lpWeight(1f);
+                if (col == 1) {
+                    lp.setMargins(Ui.dp(this, 12), 0, 0, 0);
+                }
+                line.addView(tile, lp);
+            }
+            content.addView(line, Ui.margins(lineLp, this, 0, 12, 0, 0));
+        }
+
+        content.addView(buildDeviceCard(), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+
+        // 说明 / 系统限制
+        TextView note = Ui.text(this,
+                "GPU 测试为离屏渲染（EGL pbuffer + GLES3，1024×1024 FBO），不依赖窗口尺寸与 vsync。\n"
+                        + "系统游戏模式（如小米「游戏加速」）第三方应用无法主动开启，只能读取当前模式；"
+                        + "把本应用加入「游戏加速」后由系统接管会更稳。\n"
+                        + "压测期间已开启屏幕常亮与持续性能模式。",
+                11f, Theme.textDim, false);
+        content.addView(note, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 2, 16, 2, 0));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(content, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        return scroll;
     }
 
-    /** 应用版本号（来自 AndroidManifest / build.gradle 的 versionName）。 */
-    private String appVersion() {
-        try {
-            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        } catch (Exception e) {
-            return "?";
-        }
+    private View buildEntryTile(int index) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setPadding(Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14));
+        tile.setBackground(Ui.rounded(Theme.card, Theme.cardStroke, Ui.dp(this, 1),
+                Ui.dp(this, 14)));
+        tile.setClickable(true);
+        tile.setFocusable(true);
+
+        TextView title = Ui.text(this, TEST_TITLES[index], 14.5f, Theme.text, false);
+        TextView sub = Ui.text(this, TEST_SUBTITLES[index], 10.5f, Theme.textDim, false);
+        sub.setLineSpacing(Ui.dp(this, 2), 1f);
+        TextView arrow = Ui.text(this, "›", 18f, Theme.accent, false);
+        arrow.setGravity(Gravity.END);
+
+        tile.addView(title);
+        tile.addView(sub, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 6, 0, 0));
+        tile.addView(arrow, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 4, 0, 0));
+        tile.setOnClickListener(v -> {
+            if (NativeBridge.isRunningNative() || NativeBridge.gpuIsRunning()) {
+                Toast.makeText(this, "先停止当前测试", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            clearLogView();
+            showTest(index);
+        });
+        return tile;
     }
 
     private View buildDeviceCard() {
         LinearLayout card = Ui.card(this);
-        LinearLayout.LayoutParams cardLp = Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        card.setLayoutParams(Ui.margins(cardLp, this, 0, 12, 0, 0));
 
         LinearLayout firstRow = Ui.row(this);
         deviceNameValue = Ui.text(this, "--", 15f, Theme.text, false);
         androidValue = Ui.text(this, "--", 15f, Theme.text, false);
         firstRow.addView(labeledBlock("设备名称", deviceNameValue), Ui.lpWeight(1f));
-        firstRow.addView(labeledBlock("安卓版本", androidValue), Ui.lpWeight(0.7f));
+        firstRow.addView(labeledBlock("安卓版本", androidValue), Ui.lpWeight(0.75f));
         card.addView(firstRow);
 
         cpuNameValue = Ui.text(this, "--", 14f, Theme.text, false);
         cpuNameValue.setMaxLines(2);
-        LinearLayout cpuBlock = labeledBlock("CPU 名称", cpuNameValue);
-        card.addView(cpuBlock, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+        card.addView(labeledBlock("CPU 名称", cpuNameValue),
+                Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
 
-        coreValue = Ui.text(this, "--", 12.5f, Theme.textDim, true);
+        coreValue = Ui.text(this, "--", 12f, Theme.textDim, true);
         card.addView(coreValue, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
         return card;
@@ -271,18 +373,71 @@ public class MainActivity extends Activity {
         return block;
     }
 
+    // ---------------------------------------------------------------- 测试页
+
+    private View buildTestScreen() {
+        final int pad = Ui.dp(this, 16);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(pad, Ui.dp(this, 12), pad, Ui.dp(this, 24));
+
+        // 顶栏：返回 + 标题 + 主题
+        LinearLayout bar = Ui.row(this);
+        backButton = new FlatButton(this, "‹ 返回");
+        backButton.setTextSizeCompat(12.5f);
+        backButton.setColors(Theme.track, Theme.cardStroke, Theme.text);
+        backButton.setPaddingDp(10);
+        backButton.setOnClickListener(v -> {
+            stopAll();
+            showHome();
+        });
+        bar.addView(backButton);
+
+        testTitleView = Ui.text(this, TEST_TITLES[0], 16f, Theme.text, false);
+        bar.addView(testTitleView, Ui.margins(Ui.lpWeight(1f), this, 12, 0, 8, 0));
+
+        FlatButton themeButton = new FlatButton(this, "深色 / 浅色");
+        themeButton.setTextSizeCompat(11.5f);
+        themeButton.setColors(Theme.track, Theme.cardStroke, Theme.text);
+        themeButton.setPaddingDp(9);
+        themeButton.setOnClickListener(v -> {
+            Theme.toggle(this);
+            recreate();
+        });
+        bar.addView(themeButton);
+        content.addView(bar);
+
+        content.addView(buildChartCard(), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+        content.addView(buildGpuCard(), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+        content.addView(buildTestCard(), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+        content.addView(buildStatusCard(), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+        content.addView(buildLogCard(), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+        content.addView(buildActions(), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 16, 0, 0));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(content, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        scroll.setVisibility(View.GONE);
+        return scroll;
+    }
+
     private View buildChartCard() {
         LinearLayout card = Ui.card(this);
-        LinearLayout.LayoutParams cardLp = Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        card.setLayoutParams(Ui.margins(cardLp, this, 0, 12, 0, 0));
 
         LinearLayout header = Ui.row(this);
-        TextView label = Ui.text(this, "以内核数量显示", 13f, Theme.textDim, false);
-        header.addView(label, Ui.lpWeight(1f));
+        header.addView(Ui.text(this, "CPU 使用率", 13f, Theme.textDim, false), Ui.lpWeight(1f));
+        header.addView(Ui.text(this, "以内核数量显示", 12f, Theme.textDim, false));
         perCoreSwitch = new ToggleSwitch(this);
         perCoreSwitch.setOnCheckedChangeListener((view, checked) -> applyChartMode(checked));
-        header.addView(perCoreSwitch);
+        header.addView(perCoreSwitch, Ui.margins(Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 10, 0, 0, 0));
         card.addView(header);
 
         chart = new CpuChartView(this);
@@ -292,7 +447,7 @@ public class MainActivity extends Activity {
             return true;
         });
         card.addView(chart, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                chartHeight(false)), this, 0, 12, 0, 0));
+                chartHeight(false)), this, 0, 10, 0, 0));
 
         LinearLayout footer = Ui.row(this);
         utilValue = Ui.value(this, "--", Theme.text);
@@ -302,12 +457,98 @@ public class MainActivity extends Activity {
         footer.addView(statBlock("速度", freqValue), Ui.lpWeight(1f));
         footer.addView(statBlock("CPU 温度", tempValue), Ui.lpWeight(1f));
         card.addView(footer, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 14, 0, 0));
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
 
         utilHint = Ui.text(this, "", 10.5f, Theme.textDim, false);
         card.addView(utilHint, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 8, 0, 0));
         return card;
+    }
+
+    private View buildGpuCard() {
+        gpuCard = Ui.card(this);
+        gpuCard.addView(Ui.text(this, "GPU（离屏 1024×1024）", 13f, Theme.textDim, false));
+
+        LinearLayout row = Ui.row(this);
+        gpuFpsValue = Ui.value(this, "--", Theme.text);
+        gpuFlopsValue = Ui.value(this, "--", Theme.text);
+        gpuScoreValue = Ui.value(this, "--", Theme.accent);
+        row.addView(statBlock("FPS", gpuFpsValue), Ui.lpWeight(1f));
+        row.addView(statBlock("估算 GFLOPS", gpuFlopsValue), Ui.lpWeight(1.2f));
+        row.addView(statBlock("分数", gpuScoreValue), Ui.lpWeight(1f));
+        gpuCard.addView(row, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+        gpuCard.setVisibility(View.GONE);
+        return gpuCard;
+    }
+
+    private View buildTestCard() {
+        LinearLayout card = Ui.card(this);
+
+        modeSelector = new ModeSelector(this, "CPU 测试类型", MODE_NAMES);
+        card.addView(modeSelector, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        View divider = new View(this);
+        divider.setBackgroundColor(Theme.divider);
+        card.addView(divider, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, 1)), this, 0, 6, 0, 6));
+
+        threadStepper = new StepperView(this, "线程数", cores, 1, Math.max(cores * 2, cores));
+        card.addView(threadStepper, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        return card;
+    }
+
+    private View buildStatusCard() {
+        LinearLayout card = Ui.card(this);
+        card.addView(Ui.label(this, "测试状态"));
+        statusView = Ui.text(this, "就绪：点“开始”运行。", 12f, Theme.text, true);
+        statusView.setMinHeight(Ui.dp(this, 96));
+        card.addView(statusView, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 8, 0, 0));
+
+        debugView = Ui.text(this, "", 9f, Theme.textDim, true);
+        debugView.setTextIsSelectable(true);
+        debugView.setVisibility(View.GONE);
+        card.addView(debugView, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 10, 0, 0));
+        return card;
+    }
+
+    private View buildLogCard() {
+        LinearLayout card = Ui.card(this);
+        card.addView(Ui.label(this, "运行日志"));
+        logView = Ui.text(this, "（暂无日志）", 10f, Theme.textDim, true);
+        logScroll = new ScrollView(this);
+        logScroll.addView(logView);
+        card.addView(logScroll, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, 118)), this, 0, 8, 0, 0));
+        return card;
+    }
+
+    private View buildActions() {
+        LinearLayout row = Ui.row(this);
+        startButton = new FlatButton(this, "开始");
+        startButton.setColors(Theme.accent, 0, Theme.background);
+        startButton.setTextSizeCompat(15f);
+        pauseButton = new FlatButton(this, "暂停");
+        pauseButton.setColors(Theme.card, Theme.cardStroke, Theme.text);
+        pauseButton.setTextSizeCompat(15f);
+        startButton.setOnClickListener(v -> startTest());
+        pauseButton.setOnClickListener(v -> stopTest());
+        row.addView(startButton, Ui.lpWeight(1f));
+        row.addView(pauseButton, Ui.margins(Ui.lpWeight(1f), this, 12, 0, 0, 0));
+        return row;
+    }
+
+    private LinearLayout statBlock(String label, TextView value) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.addView(Ui.label(this, label));
+        block.addView(value, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 3, 0, 0));
+        return block;
     }
 
     /** 图表高度：汇总固定 178dp；每核格子按行数撑开（8 核 = 2 列 × 4 行）。 */
@@ -327,195 +568,156 @@ public class MainActivity extends Activity {
         chart.setLayoutParams(lp);
     }
 
-    private LinearLayout statBlock(String label, TextView value) {
-        LinearLayout block = new LinearLayout(this);
-        block.setOrientation(LinearLayout.VERTICAL);
-        block.addView(Ui.label(this, label));
-        block.addView(value, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 3, 0, 0));
-        return block;
-    }
+    // ---------------------------------------------------------------- 启动/停止
 
-    private View buildTestCard() {
-        LinearLayout card = Ui.card(this);
-        LinearLayout.LayoutParams cardLp = Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        card.setLayoutParams(Ui.margins(cardLp, this, 0, 12, 0, 0));
-
-        modeSelector = new ModeSelector(this, "测试类型", MODE_NAMES);
-        card.addView(modeSelector, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        View divider = new View(this);
-        divider.setBackgroundColor(Theme.divider);
-        card.addView(divider, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                Ui.dp(this, 1)), this, 0, 6, 0, 6));
-
-        threadStepper = new StepperView(this, "线程数", cores, 1, Math.max(cores * 2, cores));
-        card.addView(threadStepper, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-        return card;
-    }
-
-    private View buildStatusCard() {
-        LinearLayout card = Ui.card(this);
-        LinearLayout.LayoutParams cardLp = Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        card.setLayoutParams(Ui.margins(cardLp, this, 0, 12, 0, 0));
-
-        card.addView(Ui.label(this, "测试状态"));
-        statusView = Ui.text(this, "空闲：点“开始”运行压力测试。", 12.5f, Theme.text, true);
-        statusView.setMinHeight(Ui.dp(this, 96));
-        card.addView(statusView, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 8, 0, 0));
-
-        // 长按图表可切换：把原生返回的原始 JSON 显示在这里，方便排查数据问题
-        debugView = Ui.text(this, "", 9.5f, Theme.textDim, true);
-        debugView.setTextIsSelectable(true);
-        debugView.setVisibility(View.GONE);
-        card.addView(debugView, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 10, 0, 0));
-        return card;
-    }
-
-    private void toggleDebug() {
-        debugOn = !debugOn;
-        debugView.setVisibility(debugOn ? View.VISIBLE : View.GONE);
-        if (debugOn) {
-            refreshDebug();
-        }
-    }
-
-    private void refreshDebug() {
-        if (debugView == null) {
-            return;
-        }
+    private void startTest() {
+        clearLogView();
+        NativeBridge.clearLog();
+        finished = false;
+        cpuScore = 0;
+        gpuScore = 0;
+        mixStage = 0;
+        final int threads = threadStepper != null ? threadStepper.getValue() : cores;
+        final int cpuMode = modeSelector != null ? modeSelector.getSelectedIndex() : 0;
         try {
-            debugView.setText("stats: " + NativeBridge.systemStatsJson()
-                    + "\n\ncpu: " + NativeBridge.cpuInfoJson()
-                    + "\n\nthermal: " + dumpThermalZones());
-        } catch (Throwable t) {
-            debugView.setText("debug error: " + t);
-        }
-    }
-
-    /** 列出所有 thermal_zone 的 type / temp，排查温度取错热区时用。 */
-    private String dumpThermalZones() {
-        final StringBuilder sb = new StringBuilder();
-        for (int zone = 0; zone < 40; zone++) {
-            final java.io.File dir = new java.io.File("/sys/class/thermal/thermal_zone" + zone);
-            if (!dir.exists()) {
-                continue;
+            switch (testType) {
+                case TEST_CPU_STRESS:
+                    NativeBridge.startNative(threads, cpuMode);
+                    break;
+                case TEST_GPU_STRESS:
+                    NativeBridge.gpuStart(GPU_STRESS);
+                    break;
+                case TEST_MIX_STRESS:
+                    NativeBridge.startNative(threads, NativeBridge.MODE_FLOAT);
+                    NativeBridge.gpuStart(GPU_STRESS);
+                    break;
+                case TEST_CPU_BENCH:
+                    NativeBridge.startNative(threads, CPU_BENCH_MODE);
+                    break;
+                case TEST_GPU_BENCH:
+                    NativeBridge.gpuStart(GPU_BENCH);
+                    break;
+                case TEST_MIX_BENCH:
+                    mixStage = 1;
+                    NativeBridge.startNative(threads, CPU_BENCH_MODE);
+                    break;
+                default:
+                    break;
             }
-            sb.append('\n').append("z").append(zone).append(' ')
-                    .append(readFile(new java.io.File(dir, "type"))).append(" = ")
-                    .append(readFile(new java.io.File(dir, "temp")));
-        }
-        return sb.length() == 0 ? "(none)" : sb.toString();
-    }
-
-    private static String readFile(java.io.File file) {
-        try (java.io.BufferedReader reader = new java.io.BufferedReader(
-                new java.io.FileReader(file))) {
-            final String line = reader.readLine();
-            return line == null ? "?" : line.trim();
-        } catch (Exception e) {
-            return "?";
-        }
-    }
-
-    /** 运行日志卡：原生层把日志写进内存缓冲，这里每 500ms drain 一次追加显示。 */
-    private View buildLogCard() {
-        LinearLayout card = Ui.card(this);
-        LinearLayout.LayoutParams cardLp = Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        card.setLayoutParams(Ui.margins(cardLp, this, 0, 12, 0, 0));
-
-        card.addView(Ui.label(this, "运行日志"));
-        logView = Ui.text(this, "（暂无日志）", 10.5f, Theme.textDim, true);
-        logScroll = new ScrollView(this);
-        logScroll.setVerticalScrollBarEnabled(true);
-        logScroll.addView(logView);
-        card.addView(logScroll, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                Ui.dp(this, 118)), this, 0, 8, 0, 0));
-        return card;
-    }
-
-    private void appendLog(String chunk) {
-        if (chunk == null || chunk.isEmpty() || logView == null) {
+        } catch (IllegalStateException e) {
+            Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show();
             return;
         }
-        logText.append(chunk);
-        if (logText.length() > 12000) {
-            final int cut = logText.indexOf("\n", logText.length() - 12000);
-            if (cut > 0) {
-                logText.delete(0, cut + 1);
-            }
-        }
-        logView.setTextColor(Theme.text);
-        logView.setText(logText);
-        logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+        setSustainedPerformance(true);
+        updateButtons(true);
+        refreshStatus();
     }
 
-    private void clearLogView() {
-        logText.setLength(0);
-        if (logView != null) {
-            logView.setTextColor(Theme.textDim);
-            logView.setText("（暂无日志）");
-        }
+    private void stopTest() {
+        stopAll();
+        updateButtons(false);
+        setSustainedPerformance(false);
+        refreshStatus();
     }
 
-    /** 退出时清理：停线程 + 清日志缓冲 + 清缓存目录里的残留文件。 */
-    private void cleanupOnExit() {
+    private void stopAll() {
         try {
             NativeBridge.stopNative();
+            NativeBridge.gpuStop();
         } catch (Throwable ignored) {
-            // 库未加载时忽略
+            // 库未加载等情况忽略
         }
-        try {
-            NativeBridge.clearLog();
-        } catch (Throwable ignored) {
-            // 同上
-        }
-        deleteChildren(getCacheDir());
-        deleteChildren(getExternalCacheDir());
+        mixStage = 0;
     }
 
-    private static void deleteChildren(java.io.File dir) {
-        if (dir == null || !dir.isDirectory()) {
+    private void updateButtons(boolean running) {
+        if (startButton == null) return;
+        startButton.setEnabled(!running);
+        pauseButton.setEnabled(running);
+    }
+
+    // ---------------------------------------------------------------- 跑分流程
+
+    /** 跑分结束后自动解锁按钮；综合跑分则串联 CPU→GPU 两段。 */
+    private void updateBenchFlow() {
+        if (!isBenchType(testType)) {
             return;
         }
-        final java.io.File[] children = dir.listFiles();
-        if (children == null) {
-            return;
-        }
-        for (java.io.File child : children) {
-            if (child.isDirectory()) {
-                deleteChildren(child);
+        if (testType != TEST_MIX_BENCH) {
+            if (!finished && benchDone()) {
+                finished = true;
+                stopAll();
+                updateButtons(false);
+                setSustainedPerformance(false);
             }
-            //noinspection ResultOfMethodCallIgnored
-            child.delete();
+            return;
+        }
+        if (mixStage == 1 && !NativeBridge.isRunningNative()) {
+            // CPU 段结束 → 记录分数并启动 GPU 段
+            cpuScore = lastCpuScore();
+            mixStage = 2;
+            LogLineSafe("CPU 段完成，分数 " + (long) cpuScore + "，开始 GPU 段");
+            try {
+                NativeBridge.gpuStart(GPU_BENCH);
+            } catch (IllegalStateException e) {
+                Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show();
+                mixStage = 0;
+                stopAll();
+                updateButtons(false);
+            }
+        } else if (mixStage == 2 && !NativeBridge.gpuIsRunning()) {
+            gpuScore = lastGpuScore();
+            mixStage = 0;
+            finished = true;
+            LogLineSafe("综合跑分完成：CPU " + (long) cpuScore + " + GPU " + (long) gpuScore
+                    + " = " + (long) (cpuScore + gpuScore));
+            stopAll();
+            updateButtons(false);
+            setSustainedPerformance(false);
         }
     }
 
-    private View buildActions() {        LinearLayout row = Ui.row(this);
-        LinearLayout.LayoutParams rowLp = Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        row.setLayoutParams(Ui.margins(rowLp, this, 0, 16, 0, 0));
-
-        startButton = new FlatButton(this, "开始");
-        startButton.setColors(Theme.accent, 0, Theme.background);
-        startButton.setTextSizeCompat(15f);
-        pauseButton = new FlatButton(this, "暂停");
-        pauseButton.setColors(Theme.card, Theme.cardStroke, Theme.text);
-        pauseButton.setTextSizeCompat(15f);
-
-        row.addView(startButton, Ui.lpWeight(1f));
-        row.addView(pauseButton, Ui.margins(Ui.lpWeight(1f), this, 12, 0, 0, 0));
-        return row;
+    private boolean isBenchType(int type) {
+        return type == TEST_CPU_BENCH || type == TEST_GPU_BENCH || type == TEST_MIX_BENCH;
     }
 
-    // ---------------------------------------------------------------- 数据
+    private boolean benchDone() {
+        try {
+            if (testType == TEST_CPU_BENCH) {
+                return new JSONObject(NativeBridge.snapshotJson()).optBoolean("done", false);
+            }
+            if (testType == TEST_GPU_BENCH) {
+                return new JSONObject(NativeBridge.gpuSnapshotJson()).optBoolean("gpu_done", false);
+            }
+        } catch (Exception ignored) {
+            // 解析失败按未完成处理
+        }
+        return false;
+    }
+
+    private double lastCpuScore() {
+        try {
+            JSONObject s = new JSONObject(NativeBridge.snapshotJson());
+            return s.optDouble("total_ops_per_sec", 0) / 1e9 * 1000.0;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private double lastGpuScore() {
+        try {
+            JSONObject s = new JSONObject(NativeBridge.gpuSnapshotJson());
+            return s.optDouble("gpu_score", 0);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private void LogLineSafe(String text) {
+        appendLog(text + "\n");
+    }
+
+    // ---------------------------------------------------------------- 数据刷新
 
     private void fillDeviceInfo() {
         final String device = (Build.MANUFACTURER + " " + Build.MODEL).trim();
@@ -528,15 +730,11 @@ public class MainActivity extends Activity {
         try {
             JSONObject info = new JSONObject(NativeBridge.cpuInfoJson());
             final String hw = info.optString("hardware", "").trim();
-            if (!hw.isEmpty()) {
-                hardware = hw;
-            }
+            if (!hw.isEmpty()) hardware = hw;
             JSONArray khz = info.optJSONArray("max_khz");
             if (khz != null && khz.length() > 0) {
                 int max = 0;
-                for (int i = 0; i < khz.length(); i++) {
-                    max = Math.max(max, khz.optInt(i, 0));
-                }
+                for (int i = 0; i < khz.length(); i++) max = Math.max(max, khz.optInt(i, 0));
                 if (max > 0) {
                     maxFreq = max >= 1000000
                             ? String.format(Locale.US, "%.2f GHz", max / 1e6)
@@ -544,11 +742,9 @@ public class MainActivity extends Activity {
                 }
             }
         } catch (Exception ignored) {
-            // 读不到就用 Build.HARDWARE 兜底
+            // 用 Build.HARDWARE 兜底
         }
 
-        // SoC 名称：API 31+ 有 SOC_MANUFACTURER / SOC_MODEL（如 "Qualcomm Snapdragon 8 Elite"），
-        // 比 /proc/cpuinfo 的 Hardware（很多高通机只给 "qcom"）有用得多。
         String socManufacturer = "";
         String socModel = "";
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -556,48 +752,46 @@ public class MainActivity extends Activity {
             socModel = safe(Build.SOC_MODEL);
         }
         String cpuName = hardware;
-        if (!socModel.isEmpty()) {
-            cpuName = socName(socManufacturer, socModel);
-        }
+        if (!socModel.isEmpty()) cpuName = socName(socManufacturer, socModel);
 
         cpuNameValue.setText(cpuName);
-        coreValue.setText(String.format(Locale.US, "核心 %d · 最高 %s · %s", cores, maxFreq, abi));
+        coreValue.setText(String.format(Locale.US, "核心 %d · 最高 %s · %s · 游戏模式 %s",
+                cores, maxFreq, abi, gameModeText()));
     }
 
-    /**
-     * SoC 展示名：Build.SOC_MODEL 在很多机型上是内部代号（如 SM8750 / MT6991），
-     * 这里给常见型号补一个市场名，查不到就原样显示。
-     */
-    private static String socName(String manufacturer, String model) {
+    private String gameModeText() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return "未知";
+        try {
+            final GameManager gm = getSystemService(GameManager.class);
+            if (gm == null) return "未知";
+            switch (gm.getGameMode()) {
+                case GameManager.GAME_MODE_PERFORMANCE: return "性能";
+                case GameManager.GAME_MODE_BATTERY: return "省电";
+                case GameManager.GAME_MODE_UNSUPPORTED: return "不支持";
+                default: return "标准";
+            }
+        } catch (Throwable t) {
+            return "未知";
+        }
+    }
+
+    private String socName(String manufacturer, String model) {
         final String vendor = "qti".equalsIgnoreCase(manufacturer) || "qualcomm".equalsIgnoreCase(manufacturer)
                 ? "Qualcomm" : manufacturer;
         final String code = model.toUpperCase(Locale.US);
         String marketing = null;
-        if (code.startsWith("SM8750")) {
-            marketing = "骁龙 8 Elite";
-        } else if (code.startsWith("SM8650")) {
-            marketing = "骁龙 8 Gen 3";
-        } else if (code.startsWith("SM8550")) {
-            marketing = "骁龙 8 Gen 2";
-        } else if (code.startsWith("SM8475")) {
-            marketing = "骁龙 8+ Gen 1";
-        } else if (code.startsWith("SM8450")) {
-            marketing = "骁龙 8 Gen 1";
-        } else if (code.startsWith("SM7675")) {
-            marketing = "骁龙 7+ Gen 3";
-        } else if (code.startsWith("MT6991")) {
-            marketing = "天玑 9400";
-        } else if (code.startsWith("MT6989")) {
-            marketing = "天玑 9300";
-        }
+        if (code.startsWith("SM8750")) marketing = "骁龙 8 Elite";
+        else if (code.startsWith("SM8650")) marketing = "骁龙 8 Gen 3";
+        else if (code.startsWith("SM8550")) marketing = "骁龙 8 Gen 2";
+        else if (code.startsWith("SM8475")) marketing = "骁龙 8+ Gen 1";
+        else if (code.startsWith("SM8450")) marketing = "骁龙 8 Gen 1";
+        else if (code.startsWith("SM7675")) marketing = "骁龙 7+ Gen 3";
+        else if (code.startsWith("MT6991")) marketing = "天玑 9400";
+        else if (code.startsWith("MT6989")) marketing = "天玑 9300";
         if (marketing != null) {
             return (vendor.isEmpty() ? "" : vendor + " ") + marketing + "（" + model + "）";
         }
         return (vendor.isEmpty() ? "" : vendor + " ") + model;
-    }
-
-    private static String safe(String value) {
-        return value == null ? "" : value.trim();
     }
 
     private void sampleSystem() {
@@ -605,14 +799,11 @@ public class MainActivity extends Activity {
             JSONObject stats = new JSONObject(NativeBridge.systemStatsJson());
             final boolean utilOk = stats.optBoolean("util_available", false);
             final String source = stats.optString("util_source", "none");
-
             if (utilOk) {
                 JSONArray perCore = stats.optJSONArray("util_per_core");
                 float[] values = new float[cores];
                 if (perCore != null) {
-                    for (int i = 0; i < cores; i++) {
-                        values[i] = (float) perCore.optDouble(i, 0.0);
-                    }
+                    for (int i = 0; i < cores; i++) values[i] = (float) perCore.optDouble(i, 0.0);
                 }
                 chart.pushSample(values);
                 utilValue.setText(String.format(Locale.US, "%.0f%%",
@@ -623,25 +814,16 @@ public class MainActivity extends Activity {
 
             JSONArray freq = stats.optJSONArray("freq_mhz");
             if (freq != null && freq.length() > 0) {
-                int sum = 0;
-                int count = 0;
+                int sum = 0, count = 0;
                 for (int i = 0; i < freq.length(); i++) {
                     int mhz = freq.optInt(i, 0);
-                    if (mhz > 0) {
-                        sum += mhz;
-                        count++;
-                    }
+                    if (mhz > 0) { sum += mhz; count++; }
                 }
-                if (count > 0) {
-                    int avg = sum / count;
-                    freqValue.setText(avg >= 1000
-                            ? String.format(Locale.US, "%.2f GHz", avg / 1000.0)
-                            : avg + " MHz");
-                } else {
-                    freqValue.setText("--");
-                }
-            } else {
-                freqValue.setText("--");
+                freqValue.setText(count > 0
+                        ? (sum / count >= 1000
+                        ? String.format(Locale.US, "%.2f GHz", (sum / count) / 1000.0)
+                        : (sum / count) + " MHz")
+                        : "--");
             }
 
             double temp = stats.optDouble("temp_c", -1);
@@ -657,125 +839,184 @@ public class MainActivity extends Activity {
                 utilHint.setText("");
             }
         } catch (Exception ignored) {
-            // 采样失败时保持上一帧
+            // 保持上一帧
         }
-        if (debugOn) {
-            refreshDebug();
-        }
-    }
-
-    private void startStress() {
-        final int threads = threadStepper.getValue();
-        final int mode = modeSelector.getSelectedIndex();
-        try {
-            if (!NativeBridge.startNative(threads, mode)) {
-                Toast.makeText(this, "启动失败", Toast.LENGTH_SHORT).show();
-                return;
-            }
-        } catch (IllegalStateException e) {
-            Toast.makeText(this, e.getMessage(), Toast.LENGTH_SHORT).show();
-            return;
-        }
-        updateButtons(true);
-        clearLogView();
-        refreshStatus();
-    }
-
-    private void pauseStress() {
-        NativeBridge.stopNative();
-        updateButtons(false);
-        refreshStatus();
-    }
-
-    private void updateButtons(boolean running) {
-        startButton.setEnabled(!running);
-        pauseButton.setEnabled(running);
+        if (debugOn) refreshDebug();
     }
 
     private void refreshStatus() {
-        final boolean running = NativeBridge.isRunningNative();
-        final String raw = NativeBridge.snapshotJson();
         try {
-            statusView.setText(formatStatus(new JSONObject(raw), running));
+            final JSONObject cpu = new JSONObject(NativeBridge.snapshotJson());
+            final JSONObject gpu = new JSONObject(NativeBridge.gpuSnapshotJson());
+            if (gpuFpsValue != null) {
+                gpuFpsValue.setText(String.format(Locale.US, "%.1f", gpu.optDouble("gpu_fps", 0)));
+                gpuFlopsValue.setText(String.format(Locale.US, "%.1f",
+                        gpu.optDouble("gpu_gflops", 0)));
+                gpuScoreValue.setText(String.format(Locale.US, "%.0f",
+                        gpu.optDouble("gpu_score", 0)));
+            }
+            statusView.setText(formatStatus(cpu, gpu));
         } catch (Exception e) {
-            statusView.setText(raw);
+            if (statusView != null) statusView.setText("状态读取失败：" + e.getMessage());
         }
     }
 
-    private String formatStatus(JSONObject s, boolean running) {
+    private String formatStatus(JSONObject cpu, JSONObject gpu) {
         final StringBuilder sb = new StringBuilder(512);
-        try {
-            final String mode = s.optString("mode", "integer");
-            final int jsonThreads = s.optInt("threads", 0);
-            final int threads = jsonThreads > 0 ? jsonThreads : threadStepper.getValue();
-            final double elapsed = s.optDouble("elapsed_sec", 0.0);
-            final double ops = s.optDouble("total_ops_per_sec", 0.0);
-            final double gflops = s.optDouble("gflops", 0.0);
-            final double gbps = s.optDouble("gbps", 0.0);
-            final double min = s.optDouble("min_thread_ops_per_sec", 0.0);
-            final double max = s.optDouble("max_thread_ops_per_sec", 0.0);
+        final boolean cpuRunning = cpu.optBoolean("running", false);
+        final boolean gpuRunning = gpu.optBoolean("gpu_running", false);
+        final boolean anyRunning = cpuRunning || gpuRunning;
 
-            final String state = running ? "运行中" : (elapsed > 0.05 ? "已暂停" : "空闲");
-            sb.append(running ? "●" : "○").append(' ')
-                    .append(state)
-                    .append("    ").append(modeLabel(mode))
-                    .append("    线程 ").append(threads).append('\n');
-            sb.append("运行时长  ").append(String.format(Locale.US, "%.1f s", elapsed)).append('\n');
-            sb.append("总吞吐    ").append(opsText(ops)).append('\n');
+        sb.append(anyRunning ? "● " : (finished ? "✓ " : "○ "))
+                .append(anyRunning ? "运行中" : (finished ? "已完成" : "空闲"))
+                .append("    ").append(TEST_TITLES[testType]).append('\n');
+
+        if (testType == TEST_CPU_STRESS || testType == TEST_MIX_STRESS
+                || testType == TEST_CPU_BENCH || testType == TEST_MIX_BENCH) {
+            final String mode = cpu.optString("mode", "integer");
+            sb.append("CPU  ").append(modeLabel(mode))
+                    .append("  ").append(cpu.optInt("threads", 0)).append(" 线程")
+                    .append("   ").append(String.format(Locale.US, "%.1f s",
+                            cpu.optDouble("elapsed_sec", 0))).append('\n');
+            if ("chess".equals(mode)) {
+                sb.append("节点/秒  ").append(opsText(cpu.optDouble("total_ops_per_sec", 0)))
+                        .append("   解数 ").append(formatCount(cpu.optLong("solutions", 0))).append('\n');
+            } else {
+                sb.append("CPU 吞吐 ").append(opsText(cpu.optDouble("total_ops_per_sec", 0))).append('\n');
+            }
             if ("float".equals(mode)) {
-                sb.append("浮点算力  ").append(String.format(Locale.US, "%.3f GFLOP/s", gflops)).append('\n');
+                sb.append(String.format(Locale.US, "浮点算力 %.2f GFLOP/s%n",
+                        cpu.optDouble("gflops", 0)));
             } else if ("memory".equals(mode)) {
-                sb.append("内存带宽  ").append(String.format(Locale.US, "%.2f GB/s", gbps)).append('\n');
-            } else if ("chess".equals(mode)) {
-                sb.append("解数      ").append(formatCount(s.optLong("solutions", 0))).append('\n');
+                sb.append(String.format(Locale.US, "内存带宽 %.2f GB/s%n",
+                        cpu.optDouble("gbps", 0)));
             }
-            sb.append("单线程    ").append(opsText(min)).append(" ~ ").append(opsText(max)).append('\n');
-            sb.append("均衡度    ").append(String.format(Locale.US, "%.0f%%",
-                    max > 0 ? min / max * 100.0 : 0.0)).append('\n');
+            if (testType == TEST_CPU_BENCH || testType == TEST_MIX_BENCH) {
+                final double score = cpu.optDouble("total_ops_per_sec", 0) / 1e9 * 1000.0;
+                sb.append("CPU 分数 ").append(String.format(Locale.US, "%.0f", score)).append('\n');
+            }
+        }
 
-            JSONArray perThread = s.optJSONArray("per_thread_ops_per_sec");
-            if (perThread != null && perThread.length() > 0) {
-                sb.append("各线程    ");
-                for (int i = 0; i < perThread.length(); i++) {
-                    if (i > 0) sb.append(" / ");
-                    sb.append(String.format(Locale.US, "%.0f", perThread.optDouble(i, 0.0) / 1e6));
-                }
-                sb.append(" Mop/s");
-            }
-        } catch (Exception e) {
-            sb.append("统计解析失败：").append(e.getMessage());
+        if (testType == TEST_GPU_STRESS || testType == TEST_MIX_STRESS
+                || testType == TEST_GPU_BENCH || testType == TEST_MIX_BENCH) {
+            sb.append("GPU  ").append(String.format(Locale.US, "%.1f fps", gpu.optDouble("gpu_fps", 0)))
+                    .append("   估算 ").append(String.format(Locale.US, "%.1f GFLOPS",
+                            gpu.optDouble("gpu_gflops", 0)))
+                    .append("   ").append(gpu.optLong("gpu_frames", 0)).append(" 帧").append('\n');
+            sb.append("GPU 分数 ").append(String.format(Locale.US, "%.0f",
+                    gpu.optDouble("gpu_score", 0))).append('\n');
+        }
+
+        if (testType == TEST_MIX_BENCH) {
+            final double total = cpuScore + gpuScore;
+            sb.append("综合分 ").append(String.format(Locale.US, "%.0f", total))
+                    .append("（CPU ").append(String.format(Locale.US, "%.0f", cpuScore))
+                    .append(" + GPU ").append(String.format(Locale.US, "%.0f", gpuScore))
+                    .append("）");
         }
         return sb.toString();
+    }
+
+    // ---------------------------------------------------------------- 日志
+
+    private void appendLog(String chunk) {
+        if (chunk == null || chunk.isEmpty() || logView == null) return;
+        logText.append(chunk);
+        if (logText.length() > 12000) {
+            final int cut = logText.indexOf("\n", logText.length() - 12000);
+            if (cut > 0) logText.delete(0, cut + 1);
+        }
+        logView.setTextColor(Theme.text);
+        logView.setText(logText);
+        logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private void clearLogView() {
+        logText.setLength(0);
+        if (logView != null) {
+            logView.setTextColor(Theme.textDim);
+            logView.setText("（暂无日志）");
+        }
+    }
+
+    // ---------------------------------------------------------------- 清理
+
+    private void cleanupOnExit() {
+        try {
+            NativeBridge.stopNative();
+            NativeBridge.gpuStop();
+            NativeBridge.clearLog();
+        } catch (Throwable ignored) {
+            // 库未加载
+        }
+        deleteChildren(getCacheDir());
+        deleteChildren(getExternalCacheDir());
+    }
+
+    private static void deleteChildren(java.io.File dir) {
+        if (dir == null || !dir.isDirectory()) return;
+        final java.io.File[] children = dir.listFiles();
+        if (children == null) return;
+        for (java.io.File child : children) {
+            if (child.isDirectory()) deleteChildren(child);
+            //noinspection ResultOfMethodCallIgnored
+            child.delete();
+        }
+    }
+
+    // ---------------------------------------------------------------- 调试
+
+    private void toggleDebug() {
+        debugOn = !debugOn;
+        if (debugView != null) {
+            debugView.setVisibility(debugOn ? View.VISIBLE : View.GONE);
+        }
+        if (debugOn) refreshDebug();
+    }
+
+    private void refreshDebug() {
+        if (debugView == null) return;
+        try {
+            debugView.setText("stats: " + NativeBridge.systemStatsJson()
+                    + "\n\ncpu: " + NativeBridge.cpuInfoJson()
+                    + "\n\ngpu: " + NativeBridge.gpuSnapshotJson());
+        } catch (Throwable t) {
+            debugView.setText("debug error: " + t);
+        }
+    }
+
+    // ---------------------------------------------------------------- 小工具
+
+    private String appVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "?";
+        }
+    }
+
+    private static String safe(String value) {
+        return value == null ? "" : value.trim();
     }
 
     private static String modeLabel(String mode) {
         if ("float".equals(mode)) return MODE_SHORT[1];
         if ("memory".equals(mode)) return MODE_SHORT[2];
         if ("chess".equals(mode)) return MODE_SHORT[3];
+        if ("bench".equals(mode)) return "跑分";
         return MODE_SHORT[0];
     }
 
-    /** 大数字紧凑显示：1.2G / 292.2M / 12.3K。 */
     private static String formatCount(long value) {
-        if (value >= 1_000_000_000L) {
-            return String.format(Locale.US, "%.2f G", value / 1e9);
-        }
-        if (value >= 1_000_000L) {
-            return String.format(Locale.US, "%.2f M", value / 1e6);
-        }
-        if (value >= 1_000L) {
-            return String.format(Locale.US, "%.1f K", value / 1e3);
-        }
+        if (value >= 1_000_000_000L) return String.format(Locale.US, "%.2f G", value / 1e9);
+        if (value >= 1_000_000L) return String.format(Locale.US, "%.2f M", value / 1e6);
+        if (value >= 1_000L) return String.format(Locale.US, "%.1f K", value / 1e3);
         return String.valueOf(value);
     }
 
     private static String opsText(double ops) {
-        if (ops >= 1e9) {
-            return String.format(Locale.US, "%.2f Gop/s", ops / 1e9);
-        }
-        if (ops >= 1e6) {
-            return String.format(Locale.US, "%.1f Mop/s", ops / 1e6);
-        }
+        if (ops >= 1e9) return String.format(Locale.US, "%.2f Gop/s", ops / 1e9);
+        if (ops >= 1e6) return String.format(Locale.US, "%.1f Mop/s", ops / 1e6);
         return String.format(Locale.US, "%.0f op/s", ops);
     }
 }

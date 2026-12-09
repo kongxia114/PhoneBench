@@ -3,6 +3,7 @@
 
 #include <string>
 
+#include "gpu_engine.h"
 #include "stress_engine.h"
 #include "system_stats.h"
 
@@ -12,9 +13,16 @@ jstring ToJavaString(JNIEnv* env, const std::string& value) {
   return env->NewStringUTF(value.c_str());
 }
 
+void ThrowIllegalState(JNIEnv* env, const std::string& message) {
+  jclass exceptionClass = env->FindClass("java/lang/IllegalStateException");
+  if (exceptionClass != nullptr) env->ThrowNew(exceptionClass, message.c_str());
+}
+
 }  // namespace
 
 extern "C" {
+
+// ---------------------------------------------------------------- CPU 压力/跑分
 
 JNIEXPORT jboolean JNICALL Java_com_cpustress_NativeBridge_startNative(
     JNIEnv* env, jclass /*clazz*/, jint threadCount, jint mode) {
@@ -22,8 +30,7 @@ JNIEXPORT jboolean JNICALL Java_com_cpustress_NativeBridge_startNative(
   const bool ok = cst::StressEngine::Instance().Start(
       static_cast<int>(threadCount), static_cast<cst::StressMode>(static_cast<int>(mode)), &error);
   if (!ok && !error.empty()) {
-    jclass exceptionClass = env->FindClass("java/lang/IllegalStateException");
-    if (exceptionClass != nullptr) env->ThrowNew(exceptionClass, error.c_str());
+    ThrowIllegalState(env, error);
   }
   return ok ? JNI_TRUE : JNI_FALSE;
 }
@@ -53,14 +60,41 @@ JNIEXPORT jstring JNICALL Java_com_cpustress_NativeBridge_systemStatsJson(JNIEnv
   return ToJavaString(env, cst::SystemStatsJson());
 }
 
-// 取走并清空运行日志（引擎内部只保留内存环形缓冲，不落盘）
-JNIEXPORT jstring JNICALL Java_com_cpustress_NativeBridge_drainLog(JNIEnv* env,
-                                                                  jclass /*clazz*/) {
+// ---------------------------------------------------------------- GPU 压力/跑分
+
+JNIEXPORT jboolean JNICALL Java_com_cpustress_NativeBridge_gpuStart(JNIEnv* env, jclass /*clazz*/,
+                                                                   jint mode) {
+  std::string error;
+  const bool ok = cst::GpuEngine::Instance().Start(
+      static_cast<cst::GpuMode>(static_cast<int>(mode)), &error);
+  if (!ok && !error.empty()) {
+    ThrowIllegalState(env, error);
+  }
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_cpustress_NativeBridge_gpuStop(JNIEnv* /*env*/, jclass /*clazz*/) {
+  cst::GpuEngine::Instance().Stop();
+}
+
+JNIEXPORT jboolean JNICALL Java_com_cpustress_NativeBridge_gpuIsRunning(JNIEnv* /*env*/,
+                                                                       jclass /*clazz*/) {
+  return cst::GpuEngine::Instance().IsRunning() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL Java_com_cpustress_NativeBridge_gpuSnapshotJson(JNIEnv* env,
+                                                                         jclass /*clazz*/) {
+  return ToJavaString(env, cst::GpuEngine::Instance().SnapshotJson());
+}
+
+// ---------------------------------------------------------------- 日志
+
+JNIEXPORT jstring JNICALL Java_com_cpustress_NativeBridge_drainLog(JNIEnv* env, jclass /*clazz*/) {
   return ToJavaString(env, cst::DrainLog());
 }
 
 JNIEXPORT void JNICALL Java_com_cpustress_NativeBridge_clearLog(JNIEnv* /*env*/,
-                                                              jclass /*clazz*/) {
+                                                               jclass /*clazz*/) {
   cst::ClearLog();
 }
 

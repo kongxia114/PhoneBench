@@ -46,10 +46,10 @@ jobs:
           set -e
           NDK="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
           CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++"
-          SRC="native/src/stress_engine.cpp native/src/system_stats.cpp native/src/jni_bridge.cpp"
+          SRC="native/src/stress_engine.cpp native/src/system_stats.cpp native/src/gpu_engine.cpp native/src/jni_bridge.cpp"
           # 必须静态链 libc++（-static-libstdc++），否则运行期找不到 libc++_shared.so
           FLAGS="-shared -fPIC -O2 -std=c++17 -fno-exceptions -fno-rtti -static-libstdc++ -Wl,-z,max-page-size=16384"
-          LIBS="-llog -landroid -lm"
+          LIBS="-llog -landroid -lm -lEGL -lGLESv3"
           mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/x86_64
           $CXX --target=aarch64-linux-android29 $FLAGS $SRC -o app/src/main/jniLibs/arm64-v8a/libcpustress.so $LIBS
           $CXX --target=x86_64-linux-android29  $FLAGS $SRC -o app/src/main/jniLibs/x86_64/libcpustress.so  $LIBS

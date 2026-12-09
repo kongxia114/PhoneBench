@@ -185,6 +185,20 @@ adb shell am start -n com.cpustress/.MainActivity --ez light true
 
 ## 5. 这个工程已经做了什么
 
+首页 6 个入口：**CPU 压力 / GPU 压力 / CPU+GPU 混合压力 / CPU 跑分 / GPU 跑分 / CPU+GPU 综合跑分**。
+点进去是测试页（曲线 + 参数 + 状态 + 运行日志 + 开始/暂停）。
+
+- **GPU 压力（离屏）**：`gpu_engine.cpp` 用 EGL pbuffer + GLES3，固定 1024×1024 FBO 离屏渲染，
+  全屏三角形 + 128 次迭代的 ALU 循环，每帧 `glFinish()` 后计时；不依赖窗口尺寸和 vsync。
+  指标：fps、估算 GFLOPS、分数（MPix/s）。
+- **跑分口径**（自定，不对外可比）：CPU 分 = Gop/s × 1000；GPU 分 = fps × 像素 / 1e6（MPix/s）；
+  综合分 = 两者相加。
+- **屏幕常亮**：`FLAG_KEEP_SCREEN_ON` + 根 View `setKeepScreenOn(true)`，压力测试期间不会自动灭屏。
+- **持续性能模式**：测试进行中调用 `Window.setSustainedPerformanceMode(true)`，减少温控降频抖动。
+- **游戏模式**：`GameManager.getGameMode()` 只读展示（标准/性能/省电/不支持）。Android 没有给
+  第三方应用开启系统游戏模式的公开权限（`MANAGE_GAME_MODE` 是系统权限），所以只能读；
+  想要系统接管，把本应用加进小米「游戏加速」/其他厂商的游戏空间即可。
+
 原生层是可扩展的压测框架，UI 只做最小闭环（选线程数/模式 → 开始 → 实时读数）。
 
 - **整数吞吐**：移位+异或链，每次记 3 个 op（ALU 吞吐）。

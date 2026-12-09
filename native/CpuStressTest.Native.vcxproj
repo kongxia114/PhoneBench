@@ -100,7 +100,7 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <!-- -lm：链接数学库；max-page-size=16384：Android 15+ 的 16KB 页设备要求
            ELF LOAD 段按 16KB 对齐，否则系统会提示"应用不符合 16 KB 对齐要求" -->
-      <AdditionalOptions>-lm -Wl,-z,max-page-size=16384 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>-lm -lEGL -lGLESv3 -Wl,-z,max-page-size=16384 %(AdditionalOptions)</AdditionalOptions>
     </Link>
     <PostBuildEvent>
       <Command></Command>
@@ -119,11 +119,13 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\stress_engine.cpp" />
+    <ClCompile Include="src\gpu_engine.cpp" />
     <ClCompile Include="src\system_stats.cpp" />
     <ClCompile Include="src\jni_bridge.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\stress_engine.h" />
+    <ClInclude Include="src\gpu_engine.h" />
     <ClInclude Include="src\system_stats.h" />
   </ItemGroup>
   <ItemGroup>
