@@ -85,6 +85,7 @@ public class MainActivity extends Activity {
     private View homeRoot;
     private View testRoot;
     private View settingsRoot;
+    private View licensesRoot;
     private FlatButton backButton;
     private TextView testTitleView;
     private TextView settingsGpuSource;
@@ -163,6 +164,12 @@ public class MainActivity extends Activity {
         setContentView(buildRoot());
         fillDeviceInfo();
 
+        // Android 13+ 用 OnBackInvokedCallback（配合 manifest 的 enableOnBackInvokedCallback）
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
+        }
+
         if (pendingSettings) {
             pendingSettings = false;
             showSettings();
@@ -233,6 +240,7 @@ public class MainActivity extends Activity {
         homeRoot = buildHomeScreen();
         testRoot = buildTestScreen();
         settingsRoot = buildSettingsScreen();
+        licensesRoot = buildLicensesScreen();
 
         root.addView(homeRoot, new android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
@@ -241,6 +249,9 @@ public class MainActivity extends Activity {
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
         root.addView(settingsRoot, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        root.addView(licensesRoot, new android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -261,11 +272,20 @@ public class MainActivity extends Activity {
         if (homeRoot != null) homeRoot.setVisibility(View.VISIBLE);
         if (testRoot != null) testRoot.setVisibility(View.GONE);
         if (settingsRoot != null) settingsRoot.setVisibility(View.GONE);
+        if (licensesRoot != null) licensesRoot.setVisibility(View.GONE);
+    }
+
+    private void showLicenses() {
+        if (homeRoot != null) homeRoot.setVisibility(View.GONE);
+        if (testRoot != null) testRoot.setVisibility(View.GONE);
+        if (settingsRoot != null) settingsRoot.setVisibility(View.GONE);
+        if (licensesRoot != null) licensesRoot.setVisibility(View.VISIBLE);
     }
 
     private void showSettings() {
         if (homeRoot != null) homeRoot.setVisibility(View.GONE);
         if (testRoot != null) testRoot.setVisibility(View.GONE);
+        if (licensesRoot != null) licensesRoot.setVisibility(View.GONE);
         if (settingsRoot != null) settingsRoot.setVisibility(View.VISIBLE);
     }
 
@@ -273,6 +293,7 @@ public class MainActivity extends Activity {
         testType = type;
         if (homeRoot != null) homeRoot.setVisibility(View.GONE);
         if (settingsRoot != null) settingsRoot.setVisibility(View.GONE);
+        if (licensesRoot != null) licensesRoot.setVisibility(View.GONE);
         if (testRoot != null) testRoot.setVisibility(View.VISIBLE);
         if (testTitleView != null) testTitleView.setText(TEST_TITLES[type]);
 
@@ -339,16 +360,6 @@ public class MainActivity extends Activity {
 
         content.addView(buildDeviceCard(), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
-
-        // 说明 / 系统限制
-        TextView note = Ui.text(this,
-                "GPU 测试为离屏渲染（EGL pbuffer + GLES3，1024×1024 FBO），不依赖窗口尺寸与 vsync。\n"
-                        + "系统游戏模式（如小米「游戏加速」）第三方应用无法主动开启，只能读取当前模式；"
-                        + "把本应用加入「游戏加速」后由系统接管会更稳。\n"
-                        + "压测期间已开启屏幕常亮与持续性能模式。",
-                11f, Theme.textDim, false);
-        content.addView(note, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT), this, 2, 16, 2, 0));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -578,6 +589,15 @@ public class MainActivity extends Activity {
                         + "会自动退化为帧率曲线。\n把应用加入厂商「游戏加速」可让系统接管调度。",
                 11f, Theme.textDim, false), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 10, 0, 0));
+        // 从首页底部移过来的说明（简化版）
+        about.addView(Ui.text(this,
+                "GPU 测试为离屏渲染（EGL pbuffer + GLES3，1024×1024 FBO），不依赖窗口尺寸与 vsync；"
+                        + "压测期间保持屏幕常亮并开启持续性能模式。",
+                11f, Theme.textDim, false), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 10, 0, 0));
+        about.addView(linkRow("开源许可", this::showLicenses),
+                Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 14, 0, 0));
         content.addView(about, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
 
@@ -693,6 +713,146 @@ public class MainActivity extends Activity {
                 }
             });
         }).start();
+    }
+
+    /** 关于卡片里的可点击条目（右对齐 ›）。 */
+    private View linkRow(String title, Runnable onClick) {
+        LinearLayout row = Ui.row(this);
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
+        row.addView(Ui.text(this, title, 14f, Theme.text, false), Ui.lpWeight(1f));
+        row.addView(Ui.text(this, "›", 18f, Theme.accent, false));
+        row.setOnClickListener(v -> onClick.run());
+        return row;
+    }
+
+    // ---------------------------------------------------------------- 开源许可
+
+    private View buildLicensesScreen() {
+        final int pad = Ui.dp(this, 16);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(pad, Ui.dp(this, 12), pad, Ui.dp(this, 24));
+
+        LinearLayout bar = Ui.row(this);
+        FlatButton back = new FlatButton(this, "‹ 返回");
+        back.setTextSizeCompat(12.5f);
+        back.setColors(Theme.track, Theme.cardStroke, Theme.text);
+        back.setPaddingDp(10);
+        back.setOnClickListener(v -> showSettings());
+        bar.addView(back);
+        bar.addView(Ui.text(this, "开源许可", 16f, Theme.text, false),
+                Ui.margins(Ui.lpWeight(1f), this, 12, 0, 0, 0));
+        content.addView(bar);
+
+        // Lucide
+        LinearLayout lucide = Ui.card(this);
+        lucide.addView(Ui.label(this, "图标"));
+        lucide.addView(Ui.text(this, "Lucide Icons", 14f, Theme.text, false),
+                Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 8, 0, 0));
+        lucide.addView(Ui.text(this,
+                "ISC License · 设置页齿轮图标（settings）\nhttps://lucide.dev",
+                11.5f, Theme.textDim, true), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 4, 0, 0));
+        lucide.addView(Ui.text(this,
+                "Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of "
+                        + "Feather (MIT). All other copyright (c) for Lucide are held by Lucide "
+                        + "Contributors 2022-2024.\n\n"
+                        + "Permission to use, copy, modify, and/or distribute this software for any "
+                        + "purpose with or without fee is hereby granted, provided that the above "
+                        + "copyright notice and this permission notice appear in all copies.\n\n"
+                        + "THE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES "
+                        + "WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF "
+                        + "MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR "
+                        + "ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES "
+                        + "WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN "
+                        + "ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF "
+                        + "OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.",
+                10.5f, Theme.textDim, false), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 10, 0, 0));
+        content.addView(lucide, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+
+        // 运行时 / 平台
+        LinearLayout runtime = Ui.card(this);
+        runtime.addView(Ui.label(this, "运行时与平台"));
+        runtime.addView(Ui.text(this, "Android NDK · libc++", 13.5f, Theme.text, false),
+                Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 8, 0, 0));
+        runtime.addView(Ui.text(this,
+                "Apache License 2.0 with LLVM Exception（静态链接进 libcpustress.so）",
+                11.5f, Theme.textDim, true), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 4, 0, 0));
+        runtime.addView(Ui.text(this, "Android SDK / 平台 API", 13.5f, Theme.text, false),
+                Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+        runtime.addView(Ui.text(this,
+                "Android Open Source Project（Apache License 2.0）",
+                11.5f, Theme.textDim, true), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 4, 0, 0));
+        content.addView(runtime, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+
+        // 说明
+        LinearLayout notes = Ui.card(this);
+        notes.addView(Ui.label(this, "说明"));
+        notes.addView(Ui.text(this,
+                "本应用不包含第三方广告、统计或网络 SDK，也未申请网络权限。\n"
+                        + "圆周率计算为自行实现的 Machin 公式 + 定点大数（base 1e9），"
+                        + "未使用 GMP / MPFR 等大数库。\n"
+                        + "GPU 压测通过 EGL pbuffer + GLES3 离屏渲染，未使用第三方图形库。",
+                11.5f, Theme.textDim, false), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 8, 0, 0));
+        content.addView(notes, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(content, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        scroll.setVisibility(View.GONE);
+        return scroll;
+    }
+
+    // ---------------------------------------------------------------- 返回手势
+
+    private long lastBackAt = 0;
+    private static final long BACK_EXIT_WINDOW_MS = 2000L;
+
+    private static boolean isVisible(View view) {
+        return view != null && view.getVisibility() == View.VISIBLE;
+    }
+
+    /** 统一返回：许可 → 设置 → 首页；测试页返回时顺带停测试；首页需滑两下才退出。 */
+    private void handleBack() {
+        if (isVisible(licensesRoot)) {
+            showSettings();
+            return;
+        }
+        if (isVisible(settingsRoot)) {
+            showHome();
+            return;
+        }
+        if (isVisible(testRoot)) {
+            stopAll();
+            showHome();
+            return;
+        }
+        final long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastBackAt <= BACK_EXIT_WINDOW_MS) {
+            finish();
+            return;
+        }
+        lastBackAt = now;
+        Toast.makeText(this, "再滑一次返回退出", Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        handleBack();
     }
 
     private View switchRow(String title, String subtitle, boolean checked,

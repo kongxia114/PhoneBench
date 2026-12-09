@@ -202,6 +202,8 @@ adb shell am start -n com.cpustress/.MainActivity --ez light true
 - **游戏模式**：`GameManager.getGameMode()` 只读展示（标准/性能/省电/不支持）。Android 没有给
   第三方应用开启系统游戏模式的公开权限（`MANAGE_GAME_MODE` 是系统权限），所以只能读；
   想要系统接管，把本应用加进小米「游戏加速」/其他厂商的游戏空间即可。
+- **开源许可页面**：设置 → 关于 → 开源许可，列出 Lucide（ISC，含完整文本）、NDK libc++（Apache-2.0 with LLVM Exception）、Android SDK，并说明本应用不含第三方广告/统计/网络 SDK。
+- **返回手势**：Android 13+ 走 OnBackInvokedCallback（manifest 已开 enableOnBackInvokedCallback），旧版本走 onBackPressed；层级为「开源许可 → 设置 → 首页」，测试页返回会先停测试，首页需连续两次返回才退出（会 Toast 提示）。
 - **设置页**（仅首页右上角齿轮，图标取自 Lucide `settings`，ISC License）：
   - 外观：**跟随系统**开关（默认开，跟随系统深/浅色）；关掉后才能手动选深色/浅色
   - 测试：屏幕常亮、持续性能模式
