@@ -93,6 +93,12 @@ public class MainActivity extends Activity {
     private TextView rootStatusView;
     private FlatButton rootCheckButton;
     private boolean rootDetected = false;
+    private ToggleSwitch followSwitch;
+    private FlatButton themeDarkBtn;
+    private FlatButton themeLightBtn;
+    private TextView themeNote;
+    private View rootView;
+    private boolean pageAnimating = false;
     private boolean rootChecking = false;
 
     // 测试页控件
@@ -239,6 +245,7 @@ public class MainActivity extends Activity {
 
     private View buildRoot() {
         android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        rootView = root;
         root.setBackgroundColor(Theme.background);
 
         homeRoot = buildHomeScreen();
@@ -306,6 +313,7 @@ public class MainActivity extends Activity {
         }
         if (skipPageAnimation) {
             skipPageAnimation = false;
+            pageAnimating = false;
             final View[] pages = {homeRoot, testRoot, settingsRoot, licensesRoot};
             for (View page : pages) {
                 if (page != null && page != target) {
@@ -339,9 +347,11 @@ public class MainActivity extends Activity {
 
         final float width = getResources().getDisplayMetrics().widthPixels;
         final long duration = (long) (PAGE_ANIM_MS * scale);
+        pageAnimating = true;
 
         // 首页刚出现时不做位移，避免启动瞬间"从右边滑进来"
         if (current == null) {
+            pageAnimating = false;
             target.animate().cancel();
             target.setTranslationX(0f);
             target.setAlpha(1f);
@@ -371,11 +381,13 @@ public class MainActivity extends Activity {
                 .setDuration(duration)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator(1.2f))
                 .withEndAction(() -> {
+                    pageAnimating = false;
                     current.setVisibility(View.GONE);
                     current.setTranslationX(0f);
                     current.setAlpha(1f);
                 })
                 .start();
+        target.postDelayed(() -> pageAnimating = false, duration + 40);
     }
 
     /** 按下时的缩放 + 微透明反馈，抬起/取消时带一点回弹。 */
@@ -637,12 +649,9 @@ public class MainActivity extends Activity {
         look.addView(Ui.label(this, "外观"));
         look.addView(switchRow("跟随系统", "浅色 / 深色跟随系统设置（默认开启）",
                 Theme.followsSystem(), (view, checked) -> {
-                    if (checked) {
-                        Theme.setMode(this, Theme.MODE_SYSTEM);
-                    } else {
-                        Theme.setMode(this, Theme.dark ? Theme.MODE_DARK : Theme.MODE_LIGHT);
-                    }
-                    rebuildUiForTheme();
+                    followSwitch = view;
+                    applyThemeMode(checked ? Theme.MODE_SYSTEM
+                            : (Theme.dark ? Theme.MODE_DARK : Theme.MODE_LIGHT));
                 }), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
 
@@ -652,32 +661,29 @@ public class MainActivity extends Activity {
                 Ui.lpWeight(1f));
 
         FlatButton dark = new FlatButton(this, "深色");
+        themeDarkBtn = dark;
         dark.setTextSizeCompat(13f);
         dark.setColors(Theme.dark && manual ? Theme.accent : Theme.track,
                 Theme.dark && manual ? 0 : Theme.cardStroke,
                 Theme.dark && manual ? Theme.background : Theme.text);
         dark.setEnabled(manual);
-        dark.setOnClickListener(v -> {
-            Theme.setMode(this, Theme.MODE_DARK);
-            rebuildUiForTheme();
-        });
+        dark.setOnClickListener(v -> applyThemeMode(Theme.MODE_DARK));
         FlatButton light = new FlatButton(this, "浅色");
+        themeLightBtn = light;
         light.setTextSizeCompat(13f);
         light.setColors(!Theme.dark && manual ? Theme.accent : Theme.track,
                 !Theme.dark && manual ? 0 : Theme.cardStroke,
                 !Theme.dark && manual ? Theme.background : Theme.text);
         light.setEnabled(manual);
-        light.setOnClickListener(v -> {
-            Theme.setMode(this, Theme.MODE_LIGHT);
-            rebuildUiForTheme();
-        });
+        light.setOnClickListener(v -> applyThemeMode(Theme.MODE_LIGHT));
         themeRow.addView(dark, Ui.margins(Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 0, 8, 0));
         themeRow.addView(light);
         look.addView(themeRow, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 14, 0, 0));
-        look.addView(Ui.text(this, manual ? "" : "跟随系统时，手动切换不可用",
-                10.5f, Theme.textDim, false), Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+        themeNote = Ui.text(this, manual ? "" : "跟随系统时，手动切换不可用",
+                10.5f, Theme.textDim, false);
+        look.addView(themeNote, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 8, 0, 0));
         content.addView(look, Ui.margins(Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), this, 0, 12, 0, 0));
@@ -848,6 +854,46 @@ public class MainActivity extends Activity {
      * 切主题时原地重建视图，而不是 recreate() 整个 Activity —— 后者会闪一下、看起来像"抖"。
      * 重建后回到原来的页面（测试页会恢复当前测试类型），正在跑的测试不受影响。
      */
+    /**
+     * 主题变更统一入口：颜色真的变了才重建视图，并让新界面淡入（避免硬切）；
+     * 只是切换「跟随系统」但当前配色没变时，只更新控件状态，不动视图。
+     */
+    private final Runnable themeRebuildTask = this::rebuildUiForTheme;
+
+    private void applyThemeMode(int mode) {
+        final boolean wasDark = Theme.dark;
+        Theme.setMode(this, mode);
+        if (Theme.dark == wasDark) {
+            updateThemeControls();
+            return;
+        }
+        // 先把开关自身的 140ms 滑块动画放完，再重建，避免"开关动画消失"
+        handler.removeCallbacks(themeRebuildTask);
+        handler.postDelayed(themeRebuildTask, 160);
+    }
+
+    private void updateThemeControls() {
+        final boolean manual = !Theme.followsSystem();
+        if (followSwitch != null) {
+            followSwitch.setChecked(!manual, false);
+        }
+        if (themeDarkBtn != null) {
+            themeDarkBtn.setEnabled(manual);
+            themeDarkBtn.setColors(Theme.dark && manual ? Theme.accent : Theme.track,
+                    Theme.dark && manual ? 0 : Theme.cardStroke,
+                    Theme.dark && manual ? Theme.background : Theme.text);
+        }
+        if (themeLightBtn != null) {
+            themeLightBtn.setEnabled(manual);
+            themeLightBtn.setColors(!Theme.dark && manual ? Theme.accent : Theme.track,
+                    !Theme.dark && manual ? 0 : Theme.cardStroke,
+                    !Theme.dark && manual ? Theme.background : Theme.text);
+        }
+        if (themeNote != null) {
+            themeNote.setText(manual ? "" : "跟随系统时，手动切换不可用");
+        }
+    }
+
     private void rebuildUiForTheme() {
         final boolean onLicenses = isVisible(licensesRoot);
         final boolean onSettings = isVisible(settingsRoot);
@@ -866,6 +912,13 @@ public class MainActivity extends Activity {
             showHome();
         }
         refreshStatus();
+        // 主题颜色变了：整体淡入，替代硬切
+        if (rootView != null) {
+            rootView.setAlpha(0.55f);
+            rootView.animate().cancel();
+            rootView.animate().alpha(1f).setDuration(220)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+        }
     }
 
     /** 关于卡片里的可点击条目（右对齐 ›）。 */
@@ -978,7 +1031,7 @@ public class MainActivity extends Activity {
     private long lastBackAt = 0;
     private long lastBackHandledAt = 0;
     private static final long BACK_EXIT_WINDOW_MS = 2000L;
-    private static final long BACK_DEBOUNCE_MS = 280L;
+    private static final long BACK_DEBOUNCE_MS = 450L;
 
     private static boolean isVisible(View view) {
         return view != null && view.getVisibility() == View.VISIBLE;
@@ -991,6 +1044,9 @@ public class MainActivity extends Activity {
         final long nowMs = android.os.SystemClock.elapsedRealtime();
         if (nowMs - lastBackHandledAt < BACK_DEBOUNCE_MS) {
             return;
+        }
+        if (pageAnimating) {
+            return;  // 上一次切页动画还没走完，别再触发，否则会"滑一半就跳走"
         }
         lastBackHandledAt = nowMs;
         if (isVisible(licensesRoot)) {
