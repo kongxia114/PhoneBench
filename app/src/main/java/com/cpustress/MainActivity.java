@@ -354,7 +354,7 @@ public class MainActivity extends Activity {
             switch (event.getActionMasked()) {
                 case android.view.MotionEvent.ACTION_DOWN:
                     v.animate().cancel();
-                    v.animate().scaleX(0.962f).scaleY(0.962f).alpha(0.88f)
+                    v.animate().scaleX(0.98f).scaleY(0.98f).alpha(1f)
                             .setDuration(90)
                             .setInterpolator(new android.view.animation.DecelerateInterpolator())
                             .start();
@@ -470,8 +470,8 @@ public class MainActivity extends Activity {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
         tile.setPadding(Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14));
-        tile.setBackground(Ui.rounded(Theme.card, Theme.cardStroke, Ui.dp(this, 1),
-                Ui.dp(this, 14)));
+        tile.setBackground(Ui.ripple(this, Theme.card, Theme.cardStroke, Ui.dp(this, 1),
+                Ui.dp(this, 14), Theme.dark ? 0x26FFFFFF : 0x1A000000));
         tile.setClickable(true);
         tile.setFocusable(true);
 
@@ -819,7 +819,9 @@ public class MainActivity extends Activity {
         LinearLayout row = Ui.row(this);
         row.setClickable(true);
         row.setFocusable(true);
-        row.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
+        row.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
+        row.setBackground(Ui.ripple(this, 0x00000000, 0, 0, Ui.dp(this, 10),
+                Theme.dark ? 0x26FFFFFF : 0x1A000000));
         row.addView(Ui.text(this, title, 14f, Theme.text, false), Ui.lpWeight(1f));
         row.addView(Ui.text(this, "›", 18f, Theme.accent, false));
         attachPressFeedback(row);

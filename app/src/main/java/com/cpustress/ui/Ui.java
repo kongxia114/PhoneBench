@@ -31,6 +31,24 @@ public final class Ui {
         return d;
     }
 
+    /**
+     * 系统水波纹背景：内容用圆角卡片画，mask 把波纹限制在圆角范围内。
+     * 按下时从触点扩散出一圈高光（Ripple），就是 Android 原生的白色发亮反馈。
+     */
+    public static android.graphics.drawable.RippleDrawable ripple(Context context, int fill,
+                                                                  int strokeColor,
+                                                                  int strokeWidthPx,
+                                                                  float radiusPx,
+                                                                  int rippleColor) {
+        GradientDrawable content = rounded(fill, strokeColor, strokeWidthPx, radiusPx);
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.RECTANGLE);
+        mask.setColor(0xFFFFFFFF);
+        mask.setCornerRadius(radiusPx);
+        return new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(rippleColor), content, mask);
+    }
+
     public static TextView text(Context context, CharSequence value, float sp, int color,
                                 boolean monospace) {
         TextView tv = new TextView(context);
