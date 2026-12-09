@@ -32,7 +32,7 @@
 
 ## 下载
 
-前往 [Releases](https://github.com/kongxia114/CPU-stress-test/releases) 下载最新 APK：
+前往 [Releases](https://github.com/kongxia114/PhoneBench/releases) 下载最新 APK：
 
 | 文件 | 说明 |
 | --- | --- |
