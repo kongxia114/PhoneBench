@@ -26,9 +26,9 @@
 
 ## 截图
 
-| 空载（深色） | 压测中（多核网格） | 浅色主题 |
+| 首页 · 深色 | CPU 压测 · 多核网格 | 首页 · 浅色 |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/dark-running.png" width="240" /> | <img src="docs/screenshots/dark-grid-running.png" width="240" /> | <img src="docs/screenshots/light-grid-idle.png" width="240" /> |
+| <img src="docs/screenshots/dark-idle.png" width="240" /> | <img src="docs/screenshots/dark-grid-running.png" width="240" /> | <img src="docs/screenshots/light-idle.png" width="240" /> |
 
 ## 下载
 
